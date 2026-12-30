@@ -1,5 +1,5 @@
--- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Mobile Ready (v6.38)
-print("[Steezy Hub Gym] Avvio (v6.38)...")
+-- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Treadmill Mount Fix (v6.39)
+print("[Steezy Hub Gym] Avvio (v6.39)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -283,13 +283,17 @@ local function fireNearbyPrompts(keywords)
 		if d:IsA("ProximityPrompt") and d.Enabled then
 			local p = d.Parent
 			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
-			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 16) then
+			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 18) then
 				if not keywords or #keywords == 0 then
 					pcall(function() fireproximityprompt(d) end); fired = true
 				else
 					local blob = (d.ObjectText .. " " .. d.ActionText .. " " .. (p and p.Name or "") .. " " .. d:GetFullName()):lower()
+					local matched = false
 					for _, kw in ipairs(keywords) do
-						if blob:find(kw, 1, true) then pcall(function() fireproximityprompt(d) end); fired = true; break end
+						if blob:find(kw, 1, true) then pcall(function() fireproximityprompt(d) end); fired = true; matched = true; break end
+					end
+					if not matched and (pos - hrp.Position).Magnitude <= 9 then
+						pcall(function() fireproximityprompt(d) end); fired = true
 					end
 				end
 			end
@@ -306,7 +310,7 @@ local function fireNearbyClickDetectors()
 		if d:IsA("ClickDetector") then
 			local p = d.Parent
 			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
-			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 16) then
+			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 18) then
 				pcall(function() fireclickdetector(d) end); fired = true
 			end
 		end
@@ -386,7 +390,7 @@ local function findPopupButtonByText(keywords)
 end
 
 local function mountStation(keywords, stepCounter)
-	if stepCounter and (stepCounter % 2 == 1) then fireNearbyPrompts(keywords); fireNearbyClickDetectors() end
+	fireNearbyPrompts(keywords); fireNearbyClickDetectors()
 	setKey("E", true); task.wait(0.11); setKey("E", false)
 	local pg = lp:FindFirstChildOfClass("PlayerGui")
 	local promptUi = pg and pg:FindFirstChild("GX_DoorPromptUI")
@@ -395,8 +399,8 @@ local function mountStation(keywords, stepCounter)
 			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); break end
 		end
 	end
-	if stepCounter and (stepCounter % 5 == 0) then
-		local stepKey = (stepCounter % 10 == 0) and "A" or "D"
+	if stepCounter and (stepCounter % 4 == 0) then
+		local stepKey = (stepCounter % 8 == 0) and "A" or "D"
 		setKey(stepKey, true); task.wait(0.14); setKey(stepKey, false)
 	end
 end
@@ -470,7 +474,7 @@ local function waitFullStamina(id, label)
 	return false
 end
 
--- TREADMILL
+-- TREADMILL (FIX SALITA INTERMITTENTE)
 local function getTreadmillNodes()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	local ui = pg:FindFirstChild("GX_TreadmillUI")
@@ -497,21 +501,40 @@ local function isTreadmillMounted()
 	return false
 end
 
-local function spamTreadmillE(id, maxDuration)
-	local t0, count, lastPrompt = os.clock(), 0, 0
-	while State.running and State.runId == id and (os.clock() - t0) < (maxDuration or State.treadRemountSpamSec) do
-		if isTreadmillMounted() then releaseAll(); return true end
-		count += 1
-		local now = os.clock()
-		if (now - lastPrompt) >= 0.30 then lastPrompt = now; mountStation({ "treadmill", "run", "cardio" }, count) else tapKey("E", 0.06) end
-		State.status = string.format("Treadmill: risalita (%d)...", count); task.wait(0.12)
+local function nudgeTowardClosestTreadmill()
+	local hrp, hum = getHRP(); if not hrp then return end
+	local spots = getCoordsByRole("treadmill")
+	local bestSpot, bestDist = nil, math.huge
+	for _, s in ipairs(spots) do
+		local d = (hrp.Position - s.pos).Magnitude
+		if d < bestDist then bestDist, bestSpot = d, s end
 	end
-	releaseAll(); return isTreadmillMounted()
+	if bestSpot and bestDist > 1.5 and bestDist < 25 then
+		if hum and hum.Sit then hum.Sit = false end
+		hrp.CFrame = CFrame.lookAt(
+			Vector3.new(hrp.Position.X, hrp.Position.Y, hrp.Position.Z):Lerp(bestSpot.pos, 0.25),
+			Vector3.new(bestSpot.pos.X, hrp.Position.Y, bestSpot.pos.Z)
+		)
+	end
 end
 
 local function mountTreadmillStep(stepCounter)
-	mountStation({ "treadmill", "run", "cardio" }, stepCounter)
+	if stepCounter % 3 == 0 then nudgeTowardClosestTreadmill() end
+	mountStation({ "treadmill", "run", "cardio", "mount" }, stepCounter)
+	local popupBtn = findPopupButtonByText({ "treadmill", "start", "run", "use" })
+	if popupBtn then forceClickGui(popupBtn, true) end
 	State.status = string.format("Treadmill: salita (%d)...", stepCounter)
+end
+
+local function spamTreadmillE(id, maxDuration)
+	local t0, count = os.clock(), 0
+	while State.running and State.runId == id and (os.clock() - t0) < (maxDuration or State.treadRemountSpamSec) do
+		if isTreadmillMounted() then releaseAll(); return true end
+		count += 1
+		mountTreadmillStep(count)
+		task.wait(0.16)
+	end
+	releaseAll(); return isTreadmillMounted()
 end
 
 local function isAlreadyOnPullUps()
@@ -530,10 +553,6 @@ local function remountAndRestartExercise(modeName, id)
 	if modeName == "Treadmill" then
 		ensureGymSpot("treadmill", id)
 		if spamTreadmillE(id, State.treadRemountSpamSec) then return true end
-		for step = 1, 12 do
-			if not State.running or State.runId ~= id or isTreadmillMounted() then break end
-			mountTreadmillStep(step); task.wait(0.12)
-		end
 		return isTreadmillMounted()
 	elseif modeName == "PullUps" then
 		ensureGymSpot("pullups", id)
@@ -548,18 +567,36 @@ local function remountAndRestartExercise(modeName, id)
 end
 
 local function loopTreadmill(id)
+	local failedMounts = 0
 	while State.running and State.runId == id do
 		ensureGymSpot("treadmill", id)
-		local lastClick, mountStep, lastIndX, lastTime, velX, mountedAt = 0, 0, nil, nil, 0, 0
+		local lastClick, mountStep, lastIndX, lastTime, velX, mountedAt, mountStart = 0, 0, nil, nil, 0, 0, os.clock()
+		local mountedThisCycle = false
 		while State.running and State.runId == id do
 			if hasStaminaDepleted() then break end
 			local mode = TreadModes[State.treadModeIndex] or "AutoBar"
 			local now = os.clock()
 			local ui, z2, ind = getTreadmillNodes()
 			local c, m = getStamina()
-			if ui and (z2 and ind or isTreadmillMounted()) then if mountedAt == 0 then mountedAt = now end else mountedAt = 0 end
+			if ui and (z2 and ind or isTreadmillMounted()) then
+				mountedThisCycle = true
+				failedMounts = 0
+				if mountedAt == 0 then mountedAt = now end
+			else
+				mountedAt = 0
+			end
 			if not ui then
-				if (now - lastClick) >= 0.30 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
+				if (now - mountStart) > 6.5 then
+					failedMounts += 1
+					local spots = getCoordsByRole("treadmill")
+					if #spots > 1 then
+						State.gymSlotIndex = (State.gymSlotIndex % #spots) + 1
+						State.status = "Treadmill: cambio spot / retry..."
+						releaseAll(); task.wait(0.25); break
+					end
+					mountStart = now
+				end
+				if (now - lastClick) >= 0.28 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
 			elseif not (z2 and ind) then
 				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.16) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
 			elseif mode == "ClickLeft" then
@@ -595,12 +632,17 @@ local function loopTreadmill(id)
 			end
 			task.wait(0.016)
 		end
-		if not waitFullStamina(id, "Treadmill") then break end
-		if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.15) end
+		if not State.running or State.runId ~= id then break end
+		if mountedThisCycle or hasStaminaDepleted() then
+			if not waitFullStamina(id, "Treadmill") then break end
+			if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.15) end
+		elseif failedMounts >= 2 then
+			task.wait(0.35)
+		end
 	end
 end
 
--- DUMBBELL (FIX FINESTRA / NON FULLSCREEN)
+-- DUMBBELL
 local function getDumbbellUI()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	local ui = pg:FindFirstChild("GX_DumbbellUI")
@@ -1187,7 +1229,6 @@ tabBadge.Size = UDim2.fromOffset(124, 42); tabBadge.Position = UDim2.new(1, -140
 tabBadge.Font = Enum.Font.GothamBold; tabBadge.TextSize = 14; tabBadge.Text = "Main"
 Instance.new("UICorner", tabBadge).CornerRadius = UDim.new(0, 10)
 
--- Popup menu a tendina (per opzioni vere)
 local dropdownPopup = Instance.new("ScrollingFrame", gui)
 dropdownPopup.Name = "SteezyHubIgnore"
 dropdownPopup.Size = UDim2.fromOffset(220, 220)
@@ -1201,9 +1242,7 @@ local ddLayout = Instance.new("UIListLayout", dropdownPopup); ddLayout.Padding =
 local ddPad = Instance.new("UIPadding", dropdownPopup)
 ddPad.PaddingTop = UDim.new(0, 6); ddPad.PaddingBottom = UDim.new(0, 6); ddPad.PaddingLeft = UDim.new(0, 6); ddPad.PaddingRight = UDim.new(0, 6)
 
-local function closeDropdown()
-	dropdownPopup.Visible = false
-end
+local function closeDropdown() dropdownPopup.Visible = false end
 
 local pages = {}
 local tabDefs = {
@@ -1234,9 +1273,7 @@ local function makeRowFrame(parent)
 	f.Size = UDim2.new(1, 0, 0, 54)
 	Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
 	local st = Instance.new("UIStroke", f); st.Thickness = 1
-	table.insert(themeCallbacks, function(p)
-		f.BackgroundColor3 = p.row; f.BackgroundTransparency = 0; st.Color = p.border
-	end)
+	table.insert(themeCallbacks, function(p) f.BackgroundColor3 = p.row; f.BackgroundTransparency = 0; st.Color = p.border end)
 	return f
 end
 
@@ -1244,8 +1281,7 @@ local function addToggleRow(parent, pageId, title, getVal, setVal)
 	local f = makeRowFrame(parent)
 	local lbl = Instance.new("TextLabel", f)
 	lbl.Size = UDim2.new(1, -90, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
-	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
 
 	local pill = Instance.new("TextButton", f)
 	pill.Size = UDim2.fromOffset(54, 30); pill.Position = UDim2.new(1, -72, 0.5, -15)
@@ -1262,9 +1298,7 @@ local function addToggleRow(parent, pageId, title, getVal, setVal)
 		lbl.TextColor3 = p.text
 	end
 	pill.MouseButton1Click:Connect(function() setVal(not getVal()); refresh() end)
-	table.insert(themeCallbacks, refresh)
-	registerSearchable(pageId, f, title)
-	refresh()
+	table.insert(themeCallbacks, refresh); registerSearchable(pageId, f, title); refresh()
 	return refresh
 end
 
@@ -1272,8 +1306,7 @@ local function addDropdownRow(parent, pageId, title, options, getIndex, setIndex
 	local f = makeRowFrame(parent)
 	local lbl = Instance.new("TextLabel", f)
 	lbl.Size = UDim2.new(0.55, -18, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
-	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
 
 	local btn = Instance.new("TextButton", f)
 	btn.Size = UDim2.fromOffset(184, 34); btn.Position = UDim2.new(1, -200, 0.5, -17)
@@ -1283,31 +1316,23 @@ local function addDropdownRow(parent, pageId, title, options, getIndex, setIndex
 
 	local function refresh()
 		local p = getPalette()
-		lbl.TextColor3 = p.text
-		btn.BackgroundColor3 = p.panel; btn.TextColor3 = p.text; st.Color = p.border
+		lbl.TextColor3 = p.text; btn.BackgroundColor3 = p.panel; btn.TextColor3 = p.text; st.Color = p.border
 		local opt = options[math.clamp(getIndex(), 1, #options)]
 		btn.Text = tostring(opt) .. " ▾"
 	end
 
 	btn.MouseButton1Click:Connect(function()
 		if dropdownPopup.Visible then closeDropdown(); return end
-		for _, ch in ipairs(dropdownPopup:GetChildren()) do
-			if ch:IsA("TextButton") then ch:Destroy() end
-		end
+		for _, ch in ipairs(dropdownPopup:GetChildren()) do if ch:IsA("TextButton") then ch:Destroy() end end
 		local p = getPalette()
 		for i, opt in ipairs(options) do
 			local item = Instance.new("TextButton", dropdownPopup)
 			item.Size = UDim2.new(1, 0, 0, 30)
 			item.BackgroundColor3 = (i == getIndex()) and p.accent or p.row
 			item.TextColor3 = (i == getIndex()) and p.accentText or p.text
-			item.Font = Enum.Font.GothamMedium; item.TextSize = 13; item.Text = tostring(opt)
-			item.ZIndex = 2001
+			item.Font = Enum.Font.GothamMedium; item.TextSize = 13; item.Text = tostring(opt); item.ZIndex = 2001
 			Instance.new("UICorner", item).CornerRadius = UDim.new(0, 6)
-			item.MouseButton1Click:Connect(function()
-				setIndex(i)
-				refresh()
-				closeDropdown()
-			end)
+			item.MouseButton1Click:Connect(function() setIndex(i); refresh(); closeDropdown() end)
 		end
 		local h = math.min(#options * 34 + 12, 220)
 		dropdownPopup.Size = UDim2.fromOffset(math.max(btn.AbsoluteSize.X, 190), h)
@@ -1315,9 +1340,7 @@ local function addDropdownRow(parent, pageId, title, options, getIndex, setIndex
 		dropdownPopup.Visible = true
 	end)
 
-	table.insert(themeCallbacks, refresh)
-	registerSearchable(pageId, f, title)
-	refresh()
+	table.insert(themeCallbacks, refresh); registerSearchable(pageId, f, title); refresh()
 	return refresh
 end
 
@@ -1325,8 +1348,7 @@ local function addActionRow(parent, pageId, title, btnText, onAction)
 	local f = makeRowFrame(parent)
 	local lbl = Instance.new("TextLabel", f)
 	lbl.Size = UDim2.new(0.62, -18, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
-	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
 
 	local btn = Instance.new("TextButton", f)
 	btn.Size = UDim2.fromOffset(120, 34); btn.Position = UDim2.new(1, -136, 0.5, -17)
@@ -1339,30 +1361,25 @@ local function addActionRow(parent, pageId, title, btnText, onAction)
 		lbl.TextColor3 = p.text; btn.BackgroundColor3 = p.panel; btn.TextColor3 = p.text; st.Color = p.border
 	end
 	btn.MouseButton1Click:Connect(onAction)
-	table.insert(themeCallbacks, refresh)
-	registerSearchable(pageId, f, title)
-	refresh()
+	table.insert(themeCallbacks, refresh); registerSearchable(pageId, f, title); refresh()
 end
 
 local function addSliderRow(parent, pageId, title, minV, maxV, getVal, setVal, suffix)
 	local f = makeRowFrame(parent)
 	local lbl = Instance.new("TextLabel", f)
 	lbl.Size = UDim2.new(0, 170, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
-	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
 
 	local valBox = Instance.new("TextLabel", f)
 	valBox.Size = UDim2.fromOffset(64, 32); valBox.Position = UDim2.new(1, -80, 0.5, -16)
-	valBox.Font = Enum.Font.GothamBold; valBox.TextSize = 13
-	Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 8)
+	valBox.Font = Enum.Font.GothamBold; valBox.TextSize = 13; Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 8)
 
 	local track = Instance.new("Frame", f)
 	track.Size = UDim2.new(1, -286, 0, 5); track.Position = UDim2.fromOffset(192, 24.5)
 	track.BackgroundColor3 = Color3.fromRGB(78, 80, 88); Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
 
 	local fill = Instance.new("Frame", track)
-	fill.Size = UDim2.fromScale(0, 1); fill.BackgroundColor3 = Color3.new(1, 1, 1)
-	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+	fill.Size = UDim2.fromScale(0, 1); fill.BackgroundColor3 = Color3.new(1, 1, 1); Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
 
 	local knob = Instance.new("Frame", track)
 	knob.Size = UDim2.fromOffset(16, 16); knob.AnchorPoint = Vector2.new(0.5, 0.5); knob.Position = UDim2.new(0, 0, 0.5, 0)
@@ -1385,14 +1402,10 @@ local function addSliderRow(parent, pageId, title, minV, maxV, getVal, setVal, s
 	end
 
 	track.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = true; updateFromInput(inp.Position.X)
-		end
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then dragging = true; updateFromInput(inp.Position.X) end
 	end)
 	UserInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-			updateFromInput(inp.Position.X)
-		end
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then updateFromInput(inp.Position.X) end
 	end)
 	UserInputService.InputEnded:Connect(function(inp)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then dragging = false end
@@ -1411,16 +1424,11 @@ for _, t in ipairs(tabDefs) do
 	pages[t.id] = sf
 end
 
-local benchLabels = {}
-for _, p in ipairs(BenchPresets) do table.insert(benchLabels, p.label) end
-local weightLabels = {}
-for _, w in ipairs(DumbbellWeights) do table.insert(weightLabels, w.label) end
-local spotNames = {}
-for _, c in ipairs(Coords) do table.insert(spotNames, c.name) end
-local keyNames = {}
-for _, k in ipairs(ToggleKeys) do table.insert(keyNames, k.Name) end
+local benchLabels = {}; for _, p in ipairs(BenchPresets) do table.insert(benchLabels, p.label) end
+local weightLabels = {}; for _, w in ipairs(DumbbellWeights) do table.insert(weightLabels, w.label) end
+local spotNames = {}; for _, c in ipairs(Coords) do table.insert(spotNames, c.name) end
+local keyNames = {}; for _, k in ipairs(ToggleKeys) do table.insert(keyNames, k.Name) end
 
--- Tab Main
 makeSectionHeader(pages.Main, "Gym Automation")
 addToggleRow(pages.Main, "Main", "Auto Treadmill", function() return State.running and State.mode == "Treadmill" end, function(v) if v then startMode("Treadmill") else stopAll(true) end end)
 addToggleRow(pages.Main, "Main", "Auto Dumbbell", function() return State.running and State.mode == "Dumbbell" end, function(v) if v then startMode("Dumbbell") else stopAll(true) end end)
@@ -1431,7 +1439,6 @@ makeSectionHeader(pages.Main, "Other")
 addToggleRow(pages.Main, "Main", "Anti AFK", function() return State.antiAfk end, function(v) State.antiAfk = v end)
 addToggleRow(pages.Main, "Main", "Auto Refill Stamina", function() return State.autoRefill end, function(v) State.autoRefill = v end)
 
--- Tab Gym (ex Shop/Pets)
 makeSectionHeader(pages.Gym, "Weights & Bench")
 addDropdownRow(pages.Gym, "Gym", "Dumbbell Weight", weightLabels, function() return State.dumbbellWeightIndex end, function(i) State.dumbbellWeightIndex = i end)
 addDropdownRow(pages.Gym, "Gym", "Bench Load", benchLabels, function() return State.benchPresetIndex end, function(i) State.benchPresetIndex = i end)
@@ -1440,7 +1447,6 @@ addDropdownRow(pages.Gym, "Gym", "Treadmill Mode", TreadModes, function() return
 addToggleRow(pages.Gym, "Gym", "Macro Walk Gym", function() return State.macroWalkGym end, function(v) State.macroWalkGym = v end)
 addToggleRow(pages.Gym, "Gym", "Auto Start Workout", function() return State.autoStartWorkout end, function(v) State.autoStartWorkout = v end)
 
--- Tab Player
 makeSectionHeader(pages.Player, "Movement")
 addToggleRow(pages.Player, "Player", "WalkSpeed Override", function() return State.walkSpeedEnabled end, function(v) State.walkSpeedEnabled = v end)
 addSliderRow(pages.Player, "Player", "Walk Speed", 16, 80, function() return State.walkSpeed end, function(v) State.walkSpeed = v end, "")
@@ -1452,7 +1458,6 @@ makeSectionHeader(pages.Player, "Teleport")
 addDropdownRow(pages.Player, "Player", "Location", spotNames, function() return State.teleportIndex end, function(i) State.teleportIndex = i end)
 addActionRow(pages.Player, "Player", "Teleport to Location", "Go", function() teleportToSpot(State.teleportIndex) end)
 
--- Tab Settings
 makeSectionHeader(pages.Settings, "Interface")
 addDropdownRow(pages.Settings, "Settings", "Theme", Themes, function() return State.themeIndex end, function(i) State.themeIndex = i; applyTheme() end)
 addDropdownRow(pages.Settings, "Settings", "Toggle Key", keyNames, function() return State.toggleKeyIndex end, function(i) State.toggleKeyIndex = i end)
