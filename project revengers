@@ -1,0 +1,1564 @@
+-- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Mobile Ready (v6.38)
+print("[Steezy Hub Gym] Avvio (v6.38)...")
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+local VirtualUser = game:GetService("VirtualUser")
+local okVIM, VIM = pcall(function() return game:GetService("VirtualInputManager") end)
+
+local lp = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+if env.SteezyHubStop then pcall(env.SteezyHubStop) end
+if env.SteezyGymStop then pcall(env.SteezyGymStop) end
+
+local Coords = {
+	{ name = "Treadmill",     role = "treadmill", pos = Vector3.new(299.6, 6.0, -5127.9) },
+	{ name = "Treadmill 2",   role = "treadmill", pos = Vector3.new(305.9, 6.0, -5128.7) },
+	{ name = "Dumbbell rack", role = "dumbbell",  pos = Vector3.new(310.7, 4.9, -5067.2) },
+	{ name = "Dumbbell 2",    role = "dumbbell",  pos = Vector3.new(318.5, 4.9, -5067.8) },
+	{ name = "Pull Ups",      role = "pullups",   pos = Vector3.new(308.0, 4.9, -5049.8) },
+	{ name = "Pull ups 2",     role = "pullups",   pos = Vector3.new(316.4, 4.9, -5049.7) },
+	{ name = "Pull ups 3",     role = "pullups",   pos = Vector3.new(327.1, 4.9, -5049.9) },
+	{ name = "Bench Press",   role = "bench",     pos = Vector3.new(288.6, 6.7, -5051.5) },
+	{ name = "Bench Press 2", role = "bench",     pos = Vector3.new(289.5, 5.9, -5064.9) },
+	{ name = "Bench Press 3", role = "bench",     pos = Vector3.new(290.0, 5.6, -5078.7) },
+}
+
+local DumbbellWeights = {
+	{ label = "2.5 KG",  slot = "W1" },
+	{ label = "5 KG",    slot = "W2" },
+	{ label = "7.5 KG",  slot = "W3" },
+	{ label = "10 KG",   slot = "W4" },
+	{ label = "12.5 KG", slot = "W5" },
+	{ label = "15 KG",   slot = "W6" },
+	{ label = "17.5 KG", slot = "W7" },
+	{ label = "20 KG",   slot = "W8" },
+	{ label = "22.5 KG", slot = "W9" },
+	{ label = "25 KG",   slot = "W10" },
+}
+
+local BenchPresets = {
+	{ label = "Empty (0 KG)", plates = { ["20"] = 0, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "20 KG",        plates = { ["20"] = 1, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "40 KG",        plates = { ["20"] = 2, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "60 KG",        plates = { ["20"] = 3, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "80 KG",        plates = { ["20"] = 4, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "100 KG",       plates = { ["20"] = 5, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+	{ label = "120 KG",       plates = { ["20"] = 6, ["10"] = 0, ["5"] = 0, ["2.5"] = 0 } },
+}
+
+local TreadModes = { "AutoBar", "ClickLeft", "Pulse" }
+local Themes = { "Obsidian", "Silver", "Crimson" }
+local ToggleKeys = { Enum.KeyCode.RightAlt, Enum.KeyCode.RightShift, Enum.KeyCode.Insert, Enum.KeyCode.F4, Enum.KeyCode.F6 }
+
+local State = {
+	running = false,
+	mode = "None",
+	runId = 0,
+	status = "In attesa",
+	sessionStart = os.clock(),
+	benchHits = 0,
+	tapInteract = 0.14,
+	autoStartWorkout = true,
+	macroWalkGym = true,
+	gymSlotIndex = 1,
+	slotOccupiedRadius = 5.0,
+	dumbbellWeightIndex = 10,
+	dumbbellDoublePressDelay = 0.11,
+	dumbbellOpenTimeout = 4.0,
+	dumbbellKeyCooldown = 0.11,
+	dumbbellClickCircles = true,
+	benchPresetIndex = 1,
+	benchHitCooldown = 0.22,
+	benchMarginPx = 10,
+	benchOpenTimeout = 22.0,
+	benchPromptInterval = 0.45,
+	treadModeIndex = 1,
+	treadClickCooldown = 0.14,
+	treadDeadbandLeft = 14,
+	treadMarginRight = 18,
+	treadBaseCooldown = 0.13,
+	treadFastCooldown = 0.08,
+	treadDropVelThreshold = -55,
+	mountClickInterval = 0.25,
+	treadRemountSpamSec = 8.0,
+	treadSpamInterval = 0.045,
+	treadMountGraceSec = 1.2,
+	autoRefill = true,
+	refillResumeRatio = 0.98,
+	staminaRecoverySec = 14,
+	spamQE = false,
+	antiAfk = true,
+	noclip = false,
+	walkSpeedEnabled = false,
+	walkSpeed = 16,
+	jumpPowerEnabled = false,
+	jumpPower = 50,
+	infiniteJump = false,
+	teleportIndex = 1,
+	themeIndex = 1,
+	toggleKeyIndex = 1,
+}
+
+local KeyMap = {
+	E = { Enum.KeyCode.E, 0x45 },
+	Q = { Enum.KeyCode.Q, 0x51 },
+	SPACE = { Enum.KeyCode.Space, 0x20 },
+	W = { Enum.KeyCode.W, 0x57 },
+	A = { Enum.KeyCode.A, 0x41 },
+	S = { Enum.KeyCode.S, 0x53 },
+	D = { Enum.KeyCode.D, 0x44 },
+}
+
+local function safeFont(preferred, fallback)
+	local ok, f = pcall(function() return Enum.Font[preferred] end)
+	if ok and f then return f end
+	return fallback or Enum.Font.GothamBold
+end
+
+local function isGuiVisible(obj)
+	if not obj then return false end
+	if obj:IsA("ScreenGui") then return obj.Enabled end
+	if obj:IsA("GuiObject") then
+		if not obj.Visible then return false end
+		local cur = obj.Parent
+		while cur do
+			if cur:IsA("ScreenGui") then return cur.Enabled end
+			if cur:IsA("GuiObject") and not cur.Visible then return false end
+			cur = cur.Parent
+		end
+		return true
+	end
+	return false
+end
+
+local function isValidSelectableGui(btn)
+	if not btn or not btn:IsA("GuiButton") then return false end
+	if not btn.Active or not btn.Selectable then return false end
+	if not isGuiVisible(btn) then return false end
+	if btn.AbsoluteSize.X <= 2 or btn.AbsoluteSize.Y <= 2 then return false end
+	local pg = lp:FindFirstChildOfClass("PlayerGui")
+	return pg and btn:IsDescendantOf(pg) or false
+end
+
+local function safeSelectGui(btn)
+	pcall(function()
+		if isValidSelectableGui(btn) then
+			GuiService.SelectedObject = btn
+		elseif GuiService.SelectedObject ~= nil and not isValidSelectableGui(GuiService.SelectedObject) then
+			GuiService.SelectedObject = nil
+		end
+	end)
+end
+
+local function setKey(k, down)
+	local info = KeyMap[k]; if not info then return end
+	if okVIM then pcall(function() VIM:SendKeyEvent(down, info[1], false, game) end) end
+	if down and keypress then pcall(keypress, info[2])
+	elseif (not down) and keyrelease then pcall(keyrelease, info[2]) end
+end
+
+local function tapKey(k, dur)
+	setKey(k, true); task.wait(dur or 0.05); setKey(k, false)
+end
+
+local mouseHeld = false
+local function setMouseHold(down, x, y)
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+	local px, py = x or (vp.X * 0.5), y or (vp.Y * 0.5)
+	if down == mouseHeld then return end
+	if okVIM then pcall(function() VIM:SendMouseButtonEvent(px, py, 0, down, game, 1) end) end
+	if down and mouse1press then pcall(mouse1press)
+	elseif (not down) and mouse1release then pcall(mouse1release) end
+	mouseHeld = down
+end
+
+local function clickAt(x, y)
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+	local px, py = x or (vp.X * 0.5), y or (vp.Y * 0.5)
+	if okVIM then
+		pcall(function()
+			VIM:SendMouseMoveEvent(px, py, game)
+			VIM:SendMouseButtonEvent(px, py, 0, true, game, 1)
+			VIM:SendMouseButtonEvent(px, py, 0, false, game, 1)
+		end)
+	elseif typeof(mouse1click) == "function" then
+		pcall(function()
+			if mousemoveabs then mousemoveabs(px, py) end
+			mouse1click()
+		end)
+	end
+end
+
+local function clickMouse(x, y)
+	setMouseHold(false, x, y)
+	clickAt(x, y)
+end
+
+local function releaseAll()
+	for k in pairs(KeyMap) do setKey(k, false) end
+	if mouseHeld then setMouseHold(false) end
+end
+
+local function getHRP()
+	local c = lp.Character
+	return c and c:FindFirstChild("HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getCoordsByRole(role)
+	local list = {}
+	for _, it in ipairs(Coords) do if it.role == role then table.insert(list, it) end end
+	return list
+end
+
+local function isSlotOccupied(pos)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= lp then
+			local char = plr.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hrp and (not hum or hum.Health > 0) then
+				if (hrp.Position - pos).Magnitude <= State.slotOccupiedRadius then return true end
+			end
+		end
+	end
+	return false
+end
+
+local function pickSpotForRole(role)
+	local list = getCoordsByRole(role)
+	if #list == 0 then return nil end
+	local pref = ((State.gymSlotIndex - 1) % #list) + 1
+	for offset = 0, #list - 1 do
+		local idx = ((pref - 1 + offset) % #list) + 1
+		local spot = list[idx]
+		if not isSlotOccupied(spot.pos) then State.gymSlotIndex = idx; return spot end
+	end
+	return list[pref]
+end
+
+local function macroWalkTo(targetPos, id, label)
+	local hrp = getHRP(); if not hrp then return false end
+	local cam = workspace.CurrentCamera
+	local t0, lastPos, stuckTime = os.clock(), hrp.Position, 0
+	while State.running and State.runId == id and os.clock() - t0 < 8.0 do
+		hrp = getHRP(); if not hrp then return false end
+		local d = Vector3.new(targetPos.X - hrp.Position.X, 0, targetPos.Z - hrp.Position.Z)
+		if d.Magnitude <= 4.8 then releaseAll(); task.wait(0.2); return true end
+		State.status = label or "Macro Walk..."
+		local dir = d.Unit
+		local look = cam and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z) or Vector3.new(0, 0, -1)
+		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+		local right = Vector3.new(-look.Z, 0, look.X)
+		setKey("W", dir:Dot(look) > 0.35); setKey("S", dir:Dot(look) < -0.35)
+		setKey("D", dir:Dot(right) > 0.35); setKey("A", dir:Dot(right) < -0.35)
+		task.wait(0.08)
+		if (hrp.Position - lastPos).Magnitude < 0.35 then
+			stuckTime += 0.08
+			if stuckTime >= 1.0 then releaseAll(); tapKey("SPACE", 0.08); stuckTime = 0 end
+		else
+			stuckTime = 0
+		end
+		lastPos = hrp.Position
+	end
+	releaseAll(); return false
+end
+
+local function ensureGymSpot(role, id)
+	if not State.macroWalkGym then return end
+	local spot = pickSpotForRole(role); if not spot then return end
+	local hrp = getHRP(); if not hrp then return end
+	local dist = (hrp.Position - spot.pos).Magnitude
+	if dist > 140 then State.status = "Troppo lontano da " .. spot.name; return end
+	if dist > 5.0 then macroWalkTo(spot.pos, id, "Walk -> " .. spot.name) end
+end
+
+local function fireNearbyPrompts(keywords)
+	if not fireproximityprompt then return false end
+	local hrp = getHRP(); if not hrp then return false end
+	local fired = false
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			local p = d.Parent
+			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 16) then
+				if not keywords or #keywords == 0 then
+					pcall(function() fireproximityprompt(d) end); fired = true
+				else
+					local blob = (d.ObjectText .. " " .. d.ActionText .. " " .. (p and p.Name or "") .. " " .. d:GetFullName()):lower()
+					for _, kw in ipairs(keywords) do
+						if blob:find(kw, 1, true) then pcall(function() fireproximityprompt(d) end); fired = true; break end
+					end
+				end
+			end
+		end
+	end
+	return fired
+end
+
+local function fireNearbyClickDetectors()
+	if not fireclickdetector then return false end
+	local hrp = getHRP(); if not hrp then return false end
+	local fired = false
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ClickDetector") then
+			local p = d.Parent
+			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 16) then
+				pcall(function() fireclickdetector(d) end); fired = true
+			end
+		end
+	end
+	return fired
+end
+
+local function triggerInteractPrompt(usePromptFallback, keywords)
+	tapKey("E", State.tapInteract)
+	if usePromptFallback then fireNearbyPrompts(keywords); fireNearbyClickDetectors() end
+end
+
+local function getClickableAncestor(obj)
+	local cur = obj
+	for _ = 1, 8 do
+		if not cur then break end
+		if cur:IsA("GuiButton") then return cur end
+		cur = cur.Parent
+	end
+	return nil
+end
+
+local lastGuiClick = 0
+local function forceClickGui(obj, bypassCd)
+	if not obj or not isGuiVisible(obj) then return false end
+	if not bypassCd and (os.clock() - lastGuiClick < 0.14) then return false end
+	local btn = getClickableAncestor(obj) or obj
+	if not btn:IsA("GuiObject") or btn.AbsoluteSize.X <= 2 or btn.AbsoluteSize.Y <= 2 then return false end
+	lastGuiClick = os.clock()
+	local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5)
+	clickAt(pos.X, pos.Y)
+	return true
+end
+
+local function fireSignalList(sig)
+	if not sig or type(getconnections) ~= "function" then return false end
+	local ok, conns = pcall(getconnections, sig)
+	if ok and type(conns) == "table" and #conns > 0 then
+		for _, c in ipairs(conns) do
+			if c and type(c.Function) == "function" then pcall(c.Function) end
+		end
+		return true
+	end
+	return false
+end
+
+local function triggerActivatedOnly(btn, uiCheckFn)
+	if not btn or not btn:IsA("GuiButton") then return false end
+	safeSelectGui(btn)
+	local firedConn = false
+	if fireSignalList(btn.Activated) then firedConn = true end
+	if fireSignalList(btn.MouseButton1Click) then firedConn = true end
+	if uiCheckFn and uiCheckFn() then return true end
+	if type(firesignal) == "function" then
+		pcall(function() firesignal(btn.Activated) end)
+		pcall(function() firesignal(btn.MouseButton1Click) end)
+		if uiCheckFn and uiCheckFn() then return true end
+	end
+	if firedConn then return true end
+	return forceClickGui(btn, true)
+end
+
+local function findPopupButtonByText(keywords)
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d.Name ~= "SteezyHubIgnore" and (d:IsA("TextLabel") or d:IsA("GuiButton")) and isGuiVisible(d) then
+			local btn = getClickableAncestor(d) or (d:IsA("GuiButton") and d or nil)
+			if btn and btn.Name ~= "SteezyHub" and isGuiVisible(btn) then
+				local txt = (btn.Name .. " " .. (btn:IsA("TextButton") and btn.Text or "")):lower()
+				if d:IsA("TextLabel") then txt = txt .. " " .. d.Text:lower() end
+				for _, sub in ipairs(btn:GetDescendants()) do if sub:IsA("TextLabel") then txt = txt .. " " .. sub.Text:lower() end end
+				for _, kw in ipairs(keywords) do if txt:find(kw, 1, true) then return btn end end
+			end
+		end
+	end
+	return nil
+end
+
+local function mountStation(keywords, stepCounter)
+	if stepCounter and (stepCounter % 2 == 1) then fireNearbyPrompts(keywords); fireNearbyClickDetectors() end
+	setKey("E", true); task.wait(0.11); setKey("E", false)
+	local pg = lp:FindFirstChildOfClass("PlayerGui")
+	local promptUi = pg and pg:FindFirstChild("GX_DoorPromptUI")
+	if promptUi and promptUi:IsA("BillboardGui") and promptUi.Enabled then
+		for _, d in ipairs(promptUi:GetDescendants()) do
+			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); break end
+		end
+	end
+	if stepCounter and (stepCounter % 5 == 0) then
+		local stepKey = (stepCounter % 10 == 0) and "A" or "D"
+		setKey(stepKey, true); task.wait(0.14); setKey(stepKey, false)
+	end
+end
+
+local function hasNoStaminaBanner()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") and isGuiVisible(d) then
+			local up = d.Text:upper()
+			if up:find("NOT ENOUGH STAMINA", 1, true) or up:find("OUT OF STAMINA", 1, true)
+				or up:find("NO STAMINA", 1, true) or up:find("LOW STAMINA", 1, true) then return true end
+		end
+	end
+	return false
+end
+
+local function getStamina()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	for _, sg in ipairs(pg:GetChildren()) do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
+			local card = sg:FindFirstChild("TrainingCard", true)
+			local lbl = card and card:FindFirstChild("STAMINA", true)
+			if lbl and lbl:IsA("TextLabel") and isGuiVisible(lbl) then
+				local cur, maxV = lbl.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
+				if cur and maxV then
+					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
+					if cur and maxV and maxV > 0 then return cur, maxV end
+				end
+			end
+		end
+	end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") and d.Name ~= "SteezyHubIgnore" and isGuiVisible(d) then
+			local cur, maxV = d.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
+			if cur and maxV then
+				local tag = (d.Name .. " " .. tostring(d.Parent and d.Parent.Name or "")):lower()
+				if tag:find("stam") or tag:find("stm") or tag:find("energy") then
+					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
+					if cur and maxV and maxV > 0 then return cur, maxV end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function hasStaminaDepleted()
+	if hasNoStaminaBanner() then return true end
+	local c = select(1, getStamina())
+	return c and c <= 0 or false
+end
+
+local function waitFullStamina(id, label)
+	releaseAll()
+	if not State.autoRefill then State.status = label .. ": refill disattivato"; task.wait(0.8); return true end
+	local t0, sawZero = os.clock(), false
+	while State.running and State.runId == id do
+		local c, m = getStamina()
+		if c and m then
+			if c <= 0 then sawZero = true end
+			State.status = string.format("%s: refill (%d/%d)", label, c, m)
+			if c >= m * State.refillResumeRatio and not hasNoStaminaBanner() then task.wait(0.45); return true end
+		else
+			State.status = string.format("%s: refill (attesa)", label)
+			if (sawZero or hasNoStaminaBanner()) and (os.clock() - t0) >= State.staminaRecoverySec and not hasNoStaminaBanner() then return true end
+			if (not sawZero) and (os.clock() - t0) >= 2.5 and not hasNoStaminaBanner() then return true end
+		end
+		if (os.clock() - t0) > 180 then return true end
+		task.wait(0.35)
+	end
+	return false
+end
+
+-- TREADMILL
+local function getTreadmillNodes()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	local ui = pg:FindFirstChild("GX_TreadmillUI")
+	if not ui or not ui:IsA("ScreenGui") or not ui.Enabled then return nil end
+	local bar = ui:FindFirstChild("BalanceBar", true)
+	local barFrame = bar and bar:FindFirstChild("Frame")
+	local z2 = barFrame and barFrame:FindFirstChild("Track") and barFrame.Track:FindFirstChild("Zone2_green")
+	local ind = barFrame and barFrame:FindFirstChild("IndicatorLane") and barFrame.IndicatorLane:FindFirstChild("Indicator")
+	if z2 and ind and z2:IsA("GuiObject") and ind:IsA("GuiObject") then return ui, z2, ind end
+	return ui, nil, nil
+end
+
+local function isTreadmillMounted()
+	local ui, z2, ind = getTreadmillNodes()
+	if ui and z2 and ind then return true end
+	if ui and ui:FindFirstChild("TrainingCard", true) then return true end
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") and d.Name ~= "SteezyHubIgnore" and isGuiVisible(d) then
+			local up = d.Text:upper()
+			if up:find("TREADMILL TRAINING", 1, true) or up:find("TREADMILL BALANCE", 1, true) then return true end
+		end
+	end
+	return false
+end
+
+local function spamTreadmillE(id, maxDuration)
+	local t0, count, lastPrompt = os.clock(), 0, 0
+	while State.running and State.runId == id and (os.clock() - t0) < (maxDuration or State.treadRemountSpamSec) do
+		if isTreadmillMounted() then releaseAll(); return true end
+		count += 1
+		local now = os.clock()
+		if (now - lastPrompt) >= 0.30 then lastPrompt = now; mountStation({ "treadmill", "run", "cardio" }, count) else tapKey("E", 0.06) end
+		State.status = string.format("Treadmill: risalita (%d)...", count); task.wait(0.12)
+	end
+	releaseAll(); return isTreadmillMounted()
+end
+
+local function mountTreadmillStep(stepCounter)
+	mountStation({ "treadmill", "run", "cardio" }, stepCounter)
+	State.status = string.format("Treadmill: salita (%d)...", stepCounter)
+end
+
+local function isAlreadyOnPullUps()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") and d.Name ~= "SteezyHubIgnore" and isGuiVisible(d) then
+			local up = d.Text:upper()
+			if up:find("LETTING GO", 1, true) or up:find("PULL UP", 1, true) or up:find("PULL-UP", 1, true) then return true end
+		end
+	end
+	return false
+end
+
+local function remountAndRestartExercise(modeName, id)
+	releaseAll(); State.status = modeName .. ": riavvio da capo..."; task.wait(0.15)
+	if modeName == "Treadmill" then
+		ensureGymSpot("treadmill", id)
+		if spamTreadmillE(id, State.treadRemountSpamSec) then return true end
+		for step = 1, 12 do
+			if not State.running or State.runId ~= id or isTreadmillMounted() then break end
+			mountTreadmillStep(step); task.wait(0.12)
+		end
+		return isTreadmillMounted()
+	elseif modeName == "PullUps" then
+		ensureGymSpot("pullups", id)
+		for attempt = 1, 8 do
+			if not State.running or State.runId ~= id or isAlreadyOnPullUps() then break end
+			State.status = string.format("Pull Ups: risalgo (%d)...", attempt)
+			triggerInteractPrompt(true); task.wait(0.7)
+		end
+		return isAlreadyOnPullUps()
+	end
+	return false
+end
+
+local function loopTreadmill(id)
+	while State.running and State.runId == id do
+		ensureGymSpot("treadmill", id)
+		local lastClick, mountStep, lastIndX, lastTime, velX, mountedAt = 0, 0, nil, nil, 0, 0
+		while State.running and State.runId == id do
+			if hasStaminaDepleted() then break end
+			local mode = TreadModes[State.treadModeIndex] or "AutoBar"
+			local now = os.clock()
+			local ui, z2, ind = getTreadmillNodes()
+			local c, m = getStamina()
+			if ui and (z2 and ind or isTreadmillMounted()) then if mountedAt == 0 then mountedAt = now end else mountedAt = 0 end
+			if not ui then
+				if (now - lastClick) >= 0.30 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
+			elseif not (z2 and ind) then
+				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.16) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
+			elseif mode == "ClickLeft" then
+				if (now - lastClick) >= State.treadClickCooldown then clickMouse(); lastClick = now; State.status = "Treadmill: ClickLeft" end
+			elseif mode == "Pulse" then
+				if (now - lastClick) >= math.max(0.28, State.treadClickCooldown * 2) then clickMouse(); lastClick = now; State.status = "Treadmill: Pulse" end
+			else
+				local indX = ind.AbsolutePosition.X + ind.AbsoluteSize.X * 0.5
+				local zLeft = z2.AbsolutePosition.X
+				local zRight = zLeft + z2.AbsoluteSize.X
+				if lastIndX and lastTime and (now - lastTime) > 0.004 then
+					velX = velX * 0.65 + ((indX - lastIndX) / (now - lastTime)) * 0.35
+				end
+				lastIndX, lastTime = indX, now
+				local inGreen = (indX >= zLeft and indX <= zRight)
+				local needsPush = (indX < (zLeft + State.treadDeadbandLeft))
+				local nearRightEdge = (indX > (zRight - State.treadMarginRight))
+				local cd = (velX < State.treadDropVelThreshold) and State.treadFastCooldown or State.treadBaseCooldown
+				local stamTag = (c and m) and string.format(" [%d/%d]", c, m) or ""
+				if needsPush and (not nearRightEdge) and (now - lastClick) >= cd then
+					clickMouse(); lastClick = now; State.status = string.format("Treadmill: push X=%.0f%s", indX, stamTag)
+				elseif inGreen then
+					if mountedAt > 0 and (now - mountedAt) < State.treadMountGraceSec and (now - lastClick) >= State.treadBaseCooldown and math.abs(velX) < 1 then
+						clickMouse(); lastClick = now
+					end
+					State.status = string.format("Treadmill: PERFECT X=%.0f%s", indX, stamTag)
+				else
+					if mountedAt > 0 and (now - mountedAt) < State.treadMountGraceSec and (now - lastClick) >= State.treadBaseCooldown then
+						clickMouse(); lastClick = now
+					end
+					State.status = string.format("Treadmill: hold/edge X=%.0f%s", indX, stamTag)
+				end
+			end
+			task.wait(0.016)
+		end
+		if not waitFullStamina(id, "Treadmill") then break end
+		if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.15) end
+	end
+end
+
+-- DUMBBELL (FIX FINESTRA / NON FULLSCREEN)
+local function getDumbbellUI()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	local ui = pg:FindFirstChild("GX_DumbbellUI")
+	return (ui and ui:IsA("ScreenGui") and ui.Enabled) and ui or nil
+end
+
+local function isDumbbellTrainingActive(ui)
+	ui = ui or getDumbbellUI()
+	local card = ui and ui:FindFirstChild("TrainingCard")
+	return card and isGuiVisible(card)
+end
+
+local function doublePressInteractDumbbell()
+	tapKey("E", 0.05); task.wait(State.dumbbellDoublePressDelay); tapKey("E", 0.05)
+	fireNearbyPrompts({ "dumbbell", "curl", "weight", "rack" }); fireNearbyClickDetectors()
+	local pg = lp:FindFirstChildOfClass("PlayerGui")
+	local promptUi = pg and pg:FindFirstChild("GX_DoorPromptUI")
+	if promptUi and promptUi:IsA("BillboardGui") and promptUi.Enabled then
+		for _, d in ipairs(promptUi:GetDescendants()) do
+			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); task.wait(0.06); forceClickGui(d, true); break end
+		end
+	end
+end
+
+local function selectDumbbellWeight(picker)
+	local panel = picker and picker:FindFirstChild("Panel")
+	local weightsFolder = panel and panel:FindFirstChild("Weights"); if not weightsFolder then return false end
+	local wInfo = DumbbellWeights[math.clamp(State.dumbbellWeightIndex, 1, #DumbbellWeights)]
+	local slotBtn = weightsFolder:FindFirstChild(wInfo.slot)
+	if not slotBtn then
+		for _, ch in ipairs(weightsFolder:GetChildren()) do
+			if ch:IsA("GuiButton") and isGuiVisible(ch) then
+				local txt = ch.Name
+				for _, sub in ipairs(ch:GetDescendants()) do if sub:IsA("TextLabel") then txt = txt .. " " .. sub.Text end end
+				if txt:lower():find(wInfo.label:lower(), 1, true) then slotBtn = ch; break end
+			end
+		end
+	end
+	if not slotBtn then return false end
+	for attempt = 1, 3 do
+		if triggerActivatedOnly(slotBtn, function() return isDumbbellTrainingActive() end) then return true end
+		task.wait(0.10)
+		if attempt == 2 then forceClickGui(slotBtn, true); task.wait(0.10) end
+	end
+	return true
+end
+
+local function startDumbbellFromPicker(picker, id)
+	local panel = picker and picker:FindFirstChild("Panel")
+	local startBtn = panel and panel:FindFirstChild("Start")
+	if not startBtn or not isGuiVisible(startBtn) then startBtn = findPopupButtonByText({ "start", "begin", "lift", "curl" }) end
+	if not startBtn then return false end
+	for step = 1, 5 do
+		if not State.running or State.runId ~= id then return false end
+		if isDumbbellTrainingActive() then return true end
+		State.status = string.format("Dumbbell: START (%d/5)...", step)
+		triggerActivatedOnly(startBtn, function() return isDumbbellTrainingActive() end); task.wait(0.14)
+		if isDumbbellTrainingActive() then return true end
+		forceClickGui(startBtn, true); task.wait(0.14)
+		if isDumbbellTrainingActive() then return true end
+	end
+	return isDumbbellTrainingActive()
+end
+
+local function findDumbbellQteTarget(ui)
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil, nil end
+	local card = ui and ui:FindFirstChild("TrainingCard")
+	local best, bestKey, bestScore = nil, "", -1
+	local containers = {}
+	local targetsGui = pg:FindFirstChild("GX_DumbbellTargets")
+	if targetsGui and targetsGui:IsA("ScreenGui") and targetsGui.Enabled then table.insert(containers, targetsGui) end
+	if ui and ui:IsA("ScreenGui") and ui.Enabled then table.insert(containers, ui) end
+	for _, sg in ipairs(containers) do
+		for _, d in ipairs(sg:GetDescendants()) do
+			if d:IsA("GuiObject") and isGuiVisible(d) and d.Name ~= "SteezyHubIgnore" then
+				if card and d:IsDescendantOf(card) then continue end
+				local sz = d.AbsoluteSize
+				if sz.X >= 14 and sz.X <= 260 and sz.Y >= 14 and sz.Y <= 260 then
+					local raw = (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text:gsub("<[^>]->", ""):upper() or ""
+					for _, sub in ipairs(d:GetDescendants()) do
+						if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and isGuiVisible(sub) then raw = raw .. " " .. sub.Text:gsub("<[^>]->", ""):upper() end
+					end
+					local compact, nameUp = raw:gsub("%s+", ""), d.Name:upper()
+					local score, keyAction = -1, ""
+					if compact == "Q" or nameUp == "Q" or nameUp:find("KEYQ") or nameUp:find("_Q") then score, keyAction = 12, "Q"
+					elseif compact == "E" or nameUp == "E" or nameUp:find("KEYE") or nameUp:find("_E") then score, keyAction = 12, "E"
+					elseif compact:find("CLICK", 1, true) or compact:find("LMB", 1, true) then score, keyAction = 8, "CLICK"
+					elseif nameUp:find("QTE") or nameUp:find("RING") or nameUp:find("CIRCLE") or nameUp:find("TARGET") then
+						score = 6
+						keyAction = compact:find("Q", 1, true) and "Q" or (compact:find("E", 1, true) and "E" or "Q")
+					end
+					if score > bestScore then bestScore, best, bestKey = score, d, keyAction end
+				end
+			end
+		end
+	end
+	return best, bestKey
+end
+
+local function clickDumbbellQteLoop(id)
+	local lastAct, altToggle = 0, false
+	while State.running and State.runId == id do
+		if hasStaminaDepleted() then break end
+		local ui = getDumbbellUI()
+		local picker = ui and ui:FindFirstChild("Picker")
+		if picker and isGuiVisible(picker) then break end
+		if not isDumbbellTrainingActive(ui) and getStamina() == nil then break end
+		local now = os.clock()
+		if (now - lastAct) >= State.dumbbellKeyCooldown then
+			local c, m = getStamina()
+			local stamTag = (c and m) and string.format(" [%d/%d]", c, m) or ""
+			local target, keyAction = findDumbbellQteTarget(ui)
+			if target then
+				if keyAction == "Q" or keyAction == "E" then
+					tapKey(keyAction, 0.045); lastAct = now; State.status = string.format("Dumbbell: Tasto %s%s", keyAction, stamTag)
+				else
+					altToggle = not altToggle; local k = altToggle and "Q" or "E"; tapKey(k, 0.04)
+					local center = target.AbsolutePosition + (target.AbsoluteSize * 0.5)
+					clickMouse(center.X, center.Y); lastAct = now; State.status = string.format("Dumbbell: %s + Click%s", k, stamTag)
+				end
+			else
+				State.status = "Dumbbell: attesa Q/E..." .. stamTag; task.wait(0.04)
+			end
+		else
+			task.wait(0.015)
+		end
+	end
+end
+
+local function loopDumbbell(id)
+	while State.running and State.runId == id do
+		ensureGymSpot("dumbbell", id)
+		local mounted, tOpen, pressCount = false, os.clock(), 0
+		while State.running and State.runId == id and (os.clock() - tOpen) < State.dumbbellOpenTimeout do
+			local ui = getDumbbellUI()
+			if isDumbbellTrainingActive(ui) then mounted = true; break end
+			local picker = ui and ui:FindFirstChild("Picker")
+			if picker and isGuiVisible(picker) then
+				local wInfo = DumbbellWeights[math.clamp(State.dumbbellWeightIndex, 1, #DumbbellWeights)]
+				State.status = "Dumbbell: peso " .. wInfo.label .. "..."
+				selectDumbbellWeight(picker)
+				task.wait(0.12)
+				if State.autoStartWorkout and startDumbbellFromPicker(picker, id) then mounted = true; break end
+			else
+				pressCount += 1; State.status = string.format("Dumbbell: 2x press E/rack (%d)...", pressCount)
+				doublePressInteractDumbbell(); task.wait(0.32)
+			end
+		end
+		if not mounted then State.gymSlotIndex += 1; State.status = "Dumbbell: cambio rack / retry..."; task.wait(0.25); continue end
+		clickDumbbellQteLoop(id)
+		if not waitFullStamina(id, "Dumbbell") then break end
+	end
+end
+
+-- PULL UPS
+local function loopPullUps(id)
+	while State.running and State.runId == id do
+		ensureGymSpot("pullups", id)
+		local mountAttempts = 0
+		while State.running and State.runId == id and not isAlreadyOnPullUps() do
+			mountAttempts += 1; State.status = string.format("Pull Ups: salgo (#%d)...", mountAttempts)
+			triggerInteractPrompt(true); task.wait(0.85)
+			if mountAttempts >= 6 then break end
+		end
+		local t0, lastActive = os.clock(), os.clock()
+		while State.running and State.runId == id do
+			if hasStaminaDepleted() then break end
+			if isAlreadyOnPullUps() then lastActive = os.clock() elseif (os.clock() - lastActive) > 3.5 then break end
+			if (os.clock() - t0) > 75 then break end
+			local c, m = getStamina()
+			local stamTag = (c and m) and string.format(" [%d/%d]", c, m) or ""
+			State.status = "Pull Ups: in corso (auto)" .. stamTag; task.wait(0.35)
+		end
+		if not waitFullStamina(id, "Pull Ups") then break end
+		remountAndRestartExercise("PullUps", id)
+	end
+end
+
+-- BENCH PRESS
+local function getClosestBenchPrompt()
+	local hrp = getHRP(); if not hrp then return nil, -1 end
+	local best, bestDist = nil, math.huge
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			local full = d:GetFullName():lower()
+			if full:find("bench") or d.ActionText:lower():find("bench") or d.ObjectText:lower():find("bench") then
+				local p = d.Parent
+				local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+				if pos then local dist = (pos - hrp.Position).Magnitude; if dist < bestDist then best, bestDist = d, dist end end
+			end
+		end
+	end
+	return best, bestDist
+end
+
+local function findBenchButtonByName(ui, names)
+	if not ui then return nil end
+	for _, d in ipairs(ui:GetDescendants()) do
+		if d:IsA("GuiButton") and isGuiVisible(d) then
+			local dn, txt = d.Name:lower(), (d:IsA("TextButton") and d.Text or ""):lower()
+			for _, target in ipairs(names) do
+				local tl = target:lower()
+				if dn == tl or dn:find(tl, 1, true) or txt:find(tl, 1, true) then return d end
+			end
+		end
+	end
+	return nil
+end
+
+local function getBenchRefs()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	local ui = pg:FindFirstChild("GX_BenchUI")
+	if not ui or not ui:IsA("ScreenGui") or not ui.Enabled then return nil end
+	local bar = ui:FindFirstChild("TimingBar", true)
+	if not bar or not isGuiVisible(bar) then return nil end
+	local zone = bar:FindFirstChild("Zone3_green", true)
+	local ind = bar:FindFirstChild("Indicator", true)
+	local liftShade = bar:FindFirstChild("LiftShade", true)
+	local actBtn = ui:FindFirstChild("Act", true)
+	if not (zone and ind and zone:IsA("GuiObject") and ind:IsA("GuiObject")) then return nil end
+	return { ui = ui, bar = bar, zone = zone, ind = ind, liftShade = liftShade, actBtn = actBtn }
+end
+
+local function fireBenchHit(refs)
+	if okVIM then
+		local ok = pcall(function()
+			local cx = refs.ind.AbsolutePosition.X + refs.ind.AbsoluteSize.X * 0.5
+			local cy = refs.ind.AbsolutePosition.Y + refs.ind.AbsoluteSize.Y * 0.5
+			VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+			task.wait(0.02)
+			VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+		end)
+		if ok then return "VIM" end
+	end
+	if typeof(mouse1click) == "function" and pcall(mouse1click) then return "mouse1click" end
+	if refs.actBtn and refs.actBtn:IsA("GuiButton") and typeof(firesignal) == "function" then
+		if pcall(firesignal, refs.actBtn.MouseButton1Click) then return "firesignal(Act)" end
+	end
+	return nil
+end
+
+local function getBenchUI()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	local ui = pg:FindFirstChild("GX_BenchUI")
+	return (ui and ui:IsA("ScreenGui") and ui.Enabled) and ui or nil
+end
+
+local function isBenchTrainingActive(ui)
+	ui = ui or getBenchUI(); if not ui then return false end
+	local card = ui:FindFirstChild("TrainingCard")
+	if card and isGuiVisible(card) then return true end
+	local bar = ui:FindFirstChild("TimingBar", true)
+	return bar and isGuiVisible(bar) or false
+end
+
+local function findPlateRow(ui, plateKey)
+	if not ui then return nil, nil, nil end
+	local target = tostring(plateKey):gsub("%s+", "") .. "KG"
+	for _, d in ipairs(ui:GetDescendants()) do
+		if d:IsA("TextLabel") and isGuiVisible(d) and d.Text:upper():gsub("%s+", "") == target then
+			local row = d.Parent
+			for _ = 1, 4 do
+				if row and row:FindFirstChild("Plus", true) and row:FindFirstChild("Minus", true) then break end
+				row = row and row.Parent
+			end
+			if row then
+				local minusBtn, plusBtn = row:FindFirstChild("Minus", true), row:FindFirstChild("Plus", true)
+				local countLbl
+				for _, sub in ipairs(row:GetDescendants()) do
+					if sub:IsA("TextLabel") and isGuiVisible(sub) and sub.Text:match("^%s*%d+%s*$") then countLbl = sub; break end
+				end
+				return minusBtn, plusBtn, countLbl
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function clickBenchControl(btn)
+	if not btn or not btn:IsA("GuiButton") or not isGuiVisible(btn) then return false end
+	if triggerActivatedOnly(btn) then return true end
+	return forceClickGui(btn, true)
+end
+
+local function applyBenchPreset(ui, preset)
+	if not ui or not preset then return false end
+	local clearBtn = findBenchButtonByName(ui, { "Clear", "EMPTY BAR" })
+	if clearBtn then clickBenchControl(clearBtn); task.wait(0.16) end
+	local anyAdjusted = false
+	for _, plateKey in ipairs({ "20", "10", "5", "2.5" }) do
+		local desired = preset.plates[plateKey] or 0
+		local minusBtn, plusBtn, countLbl = findPlateRow(ui, plateKey)
+		if plusBtn and desired > 0 then
+			for step = 1, desired do
+				local before = countLbl and tonumber(countLbl.Text:match("%d+")) or nil
+				clickBenchControl(plusBtn); task.wait(0.10)
+				if countLbl and before ~= nil and (tonumber(countLbl.Text:match("%d+")) or before) == before then
+					forceClickGui(plusBtn, true); task.wait(0.10)
+				end
+				anyAdjusted = true; State.status = string.format("Bench: %s (%s %d/%d)", preset.label, plateKey, step, desired)
+			end
+		elseif minusBtn and countLbl then
+			local cur = tonumber(countLbl.Text:match("%d+")) or 0
+			while cur > desired do clickBenchControl(minusBtn); anyAdjusted = true; task.wait(0.10); cur -= 1 end
+		end
+	end
+	return anyAdjusted or (preset.label == "Empty (0 KG)")
+end
+
+local function loopBench(id)
+	while State.running and State.runId == id do
+		ensureGymSpot("bench", id)
+		local mounted, tOpen, presetApplied, attemptCount, lastPrompt, lastStartTry = false, os.clock(), false, 0, 0, 0
+		while State.running and State.runId == id and (os.clock() - tOpen) < State.benchOpenTimeout do
+			local ui = getBenchUI()
+			if isBenchTrainingActive(ui) then mounted = true; break end
+			local startBtn = findBenchButtonByName(ui, { "Start", "START BENCH PRESS" })
+			local clearBtn = findBenchButtonByName(ui, { "Clear", "EMPTY BAR" })
+			if ui and (startBtn or clearBtn) then
+				local preset = BenchPresets[State.benchPresetIndex] or BenchPresets[1]
+				if not presetApplied then State.status = "Bench: carico " .. preset.label .. "..."; presetApplied = applyBenchPreset(ui, preset); task.wait(0.22) end
+				if State.autoStartWorkout and startBtn and (os.clock() - lastStartTry) >= 0.70 then
+					lastStartTry = os.clock(); State.status = "Bench: START BENCH PRESS..."; clickBenchControl(startBtn); task.wait(0.28)
+					if isBenchTrainingActive(ui) then mounted = true; break end
+				end
+				task.wait(0.18)
+			else
+				local now = os.clock()
+				if (now - lastPrompt) >= State.benchPromptInterval then
+					lastPrompt = now; attemptCount += 1
+					local prompt, dist = getClosestBenchPrompt()
+					local dTxt = (dist and dist >= 0) and string.format(" d=%.1f", dist) or ""
+					State.status = string.format("Bench: apro #%d%s...", attemptCount, dTxt)
+					if prompt and fireproximityprompt then pcall(function() fireproximityprompt(prompt) end) end
+					mountStation({ "bench", "barbell", "press" }, attemptCount)
+				end
+				task.wait(0.05)
+			end
+		end
+		releaseAll()
+		if not mounted then State.gymSlotIndex += 1; State.status = "Bench: non avviato, cambio panca..."; task.wait(0.35); continue end
+
+		local lastHitTime, armedForPass, hits = 0, true, 0
+		while State.running and State.runId == id do
+			if hasStaminaDepleted() then break end
+			local ui = getBenchUI(); if not ui then break end
+			local refs = getBenchRefs()
+			local c, m = getStamina()
+			local stamTag = (c and m) and string.format(" [%d/%d]", c, m) or ""
+			if refs then
+				if refs.liftShade and isGuiVisible(refs.liftShade) then
+					armedForPass = false; State.status = string.format("Bench: lifting... (hits=%d)%s", hits, stamTag)
+				else
+					local zMinRaw = refs.zone.AbsolutePosition.X
+					local zMaxRaw = zMinRaw + refs.zone.AbsoluteSize.X
+					local margin = math.min(State.benchMarginPx, refs.zone.AbsoluteSize.X * 0.15)
+					local indCenter = refs.ind.AbsolutePosition.X + (refs.ind.AbsoluteSize.X * 0.5)
+					local inZone = (indCenter >= (zMinRaw + margin)) and (indCenter <= (zMaxRaw - margin))
+					if not inZone then armedForPass = true end
+					local now = os.clock()
+					if inZone and armedForPass and (now - lastHitTime) >= State.benchHitCooldown then
+						local used = fireBenchHit(refs)
+						if used then
+							lastHitTime = now; armedForPass = false; hits += 1; State.benchHits += 1
+							State.status = string.format("Bench: HIT #%d (%s)%s", hits, used, stamTag)
+						end
+					else
+						State.status = string.format("Bench: %s (hits=%d)%s", armedForPass and "attendo verde" or "riarmo", hits, stamTag)
+					end
+				end
+			else
+				armedForPass = true; State.status = "Bench: esecuzione rep..." .. stamTag
+			end
+			RunService.RenderStepped:Wait()
+		end
+		if not waitFullStamina(id, "Bench") then break end
+	end
+end
+
+local function stopAll(clearMode)
+	State.running = false; State.runId += 1; releaseAll()
+	if clearMode then State.mode = "None" end
+	State.status = "Fermo"
+end
+
+local function startMode(modeName)
+	stopAll(false); State.mode = modeName; State.running = true
+	local id = State.runId
+	task.spawn(function()
+		if modeName == "Treadmill" then loopTreadmill(id)
+		elseif modeName == "Dumbbell" then loopDumbbell(id)
+		elseif modeName == "PullUps" then loopPullUps(id)
+		elseif modeName == "Bench" then loopBench(id) end
+	end)
+end
+
+local function teleportToSpot(idx)
+	local spot = Coords[math.clamp(idx, 1, #Coords)]; if not spot then return end
+	local hrp = getHRP(); if not hrp then return end
+	hrp.CFrame = CFrame.new(spot.pos + Vector3.new(0, 2.5, 0))
+	State.status = "TP -> " .. spot.name
+end
+
+-- GUI IN STILE PREVIEW (MOBILE + PC READY + DROPDOWNS)
+local gui = Instance.new("ScreenGui")
+gui.Name = "SteezyHub"; gui.ResetOnSpawn = false; gui.DisplayOrder = 999; gui.IgnoreGuiInset = true
+pcall(function() gui.Parent = gethui() end)
+if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
+
+local function getPalette()
+	local t = Themes[State.themeIndex] or "Obsidian"
+	if t == "Silver" then
+		return {
+			bg = Color3.fromRGB(16, 17, 20), panel = Color3.fromRGB(24, 26, 30),
+			row = Color3.fromRGB(32, 35, 41), border = Color3.fromRGB(68, 74, 86),
+			text = Color3.fromRGB(248, 250, 252), muted = Color3.fromRGB(166, 174, 188),
+			accent = Color3.fromRGB(226, 232, 240), accentText = Color3.fromRGB(15, 17, 21),
+		}
+	elseif t == "Crimson" then
+		return {
+			bg = Color3.fromRGB(14, 10, 12), panel = Color3.fromRGB(22, 14, 18),
+			row = Color3.fromRGB(32, 20, 26), border = Color3.fromRGB(92, 34, 52),
+			text = Color3.fromRGB(255, 245, 248), muted = Color3.fromRGB(194, 152, 166),
+			accent = Color3.fromRGB(239, 68, 68), accentText = Color3.fromRGB(255, 255, 255),
+		}
+	end
+	return {
+		bg = Color3.fromRGB(8, 8, 9), panel = Color3.fromRGB(14, 14, 16),
+		row = Color3.fromRGB(21, 21, 24), border = Color3.fromRGB(42, 42, 48),
+		text = Color3.fromRGB(246, 246, 248), muted = Color3.fromRGB(148, 148, 158),
+		accent = Color3.fromRGB(255, 255, 255), accentText = Color3.fromRGB(10, 10, 12),
+	}
+end
+
+local root = Instance.new("Frame", gui)
+root.Name = "MainWindow"
+root.AnchorPoint = Vector2.new(0.5, 0.5)
+root.Position = UDim2.fromScale(0.5, 0.5)
+root.Size = UDim2.fromOffset(920, 560)
+root.BackgroundColor3 = Color3.fromRGB(8, 8, 9)
+root.BorderSizePixel = 0
+Instance.new("UICorner", root).CornerRadius = UDim.new(0, 16)
+local rootStroke = Instance.new("UIStroke", root)
+rootStroke.Color = Color3.fromRGB(42, 42, 48); rootStroke.Thickness = 1
+
+local uiScale = Instance.new("UIScale", root)
+local function updateScale()
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+	local sx = (vp.X - 24) / 920
+	local sy = (vp.Y - 24) / 560
+	uiScale.Scale = math.clamp(math.min(sx, sy), 0.42, 1.08)
+end
+updateScale()
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+
+local reopenBtn = Instance.new("TextButton", gui)
+reopenBtn.Name = "SteezyHubIgnore"
+reopenBtn.Size = UDim2.fromOffset(146, 40)
+reopenBtn.Position = UDim2.fromOffset(18, 80)
+reopenBtn.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+reopenBtn.TextColor3 = Color3.new(1, 1, 1)
+reopenBtn.Font = Enum.Font.GothamBold; reopenBtn.TextSize = 14
+reopenBtn.Text = "V  Steezy Hub"
+reopenBtn.Visible = false; reopenBtn.Active = true
+Instance.new("UICorner", reopenBtn).CornerRadius = UDim.new(0, 10)
+local reopenStroke = Instance.new("UIStroke", reopenBtn)
+reopenStroke.Color = Color3.fromRGB(65, 65, 75); reopenStroke.Thickness = 1
+
+local function makeDraggable(frame, handle)
+	local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true; dragStart = input.Position; startPos = frame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			local s = (frame == root) and uiScale.Scale or 1
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X / s, startPos.Y.Scale, startPos.Y.Offset + delta.Y / s)
+		end
+	end)
+end
+makeDraggable(reopenBtn, reopenBtn)
+
+local topbar = Instance.new("Frame", root)
+topbar.Size = UDim2.new(1, 0, 0, 58); topbar.BackgroundTransparency = 1
+makeDraggable(root, topbar)
+
+local logo = Instance.new("TextLabel", topbar)
+logo.Size = UDim2.fromOffset(36, 40); logo.Position = UDim2.fromOffset(18, 9)
+logo.BackgroundTransparency = 1; logo.Text = "V"; logo.TextColor3 = Color3.new(1, 1, 1)
+logo.Font = safeFont("Antique", Enum.Font.GothamBlack); logo.TextSize = 34
+
+local titleLbl = Instance.new("TextLabel", topbar)
+titleLbl.Size = UDim2.fromOffset(220, 32); titleLbl.Position = UDim2.fromOffset(56, 13)
+titleLbl.BackgroundTransparency = 1; titleLbl.Text = "Steezy Hub"
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left; titleLbl.Font = Enum.Font.GothamBold; titleLbl.TextSize = 22
+
+local winControls = Instance.new("Frame", topbar)
+winControls.Size = UDim2.fromOffset(116, 32); winControls.Position = UDim2.new(1, -130, 0, 13); winControls.BackgroundTransparency = 1
+
+local function makeWinBtn(txt, xOff, cb)
+	local b = Instance.new("TextButton", winControls)
+	b.Size = UDim2.fromOffset(34, 30); b.Position = UDim2.fromOffset(xOff, 1)
+	b.BackgroundTransparency = 1; b.Text = txt; b.Font = Enum.Font.GothamBold; b.TextSize = 15
+	b.MouseButton1Click:Connect(cb)
+	return b
+end
+
+local isMinimized = false
+local contentArea = Instance.new("Frame", root)
+contentArea.Size = UDim2.new(1, 0, 1, -58); contentArea.Position = UDim2.fromOffset(0, 58)
+contentArea.BackgroundTransparency = 1
+
+makeWinBtn("—", 0, function()
+	isMinimized = not isMinimized
+	contentArea.Visible = not isMinimized
+	root.Size = isMinimized and UDim2.fromOffset(920, 58) or UDim2.fromOffset(920, 560)
+	updateScale()
+end)
+makeWinBtn("□", 38, function() root.Position = UDim2.fromScale(0.5, 0.5); updateScale() end)
+makeWinBtn("×", 76, function() root.Visible = false; reopenBtn.Visible = true end)
+reopenBtn.MouseButton1Click:Connect(function() reopenBtn.Visible = false; root.Visible = true; updateScale() end)
+
+local topLine = Instance.new("Frame", root)
+topLine.Size = UDim2.new(1, 0, 0, 1); topLine.Position = UDim2.fromOffset(0, 58); topLine.BorderSizePixel = 0
+
+local sidebar = Instance.new("Frame", contentArea)
+sidebar.Size = UDim2.new(0, 68, 1, 0); sidebar.BackgroundTransparency = 1
+local sideLine = Instance.new("Frame", contentArea)
+sideLine.Size = UDim2.new(0, 1, 1, 0); sideLine.Position = UDim2.fromOffset(68, 0); sideLine.BorderSizePixel = 0
+
+local statsPanel = Instance.new("Frame", contentArea)
+statsPanel.Size = UDim2.new(0, 224, 1, 0); statsPanel.Position = UDim2.new(1, -224, 0, 0); statsPanel.BackgroundTransparency = 1
+local statsLine = Instance.new("Frame", contentArea)
+statsLine.Size = UDim2.new(0, 1, 1, 0); statsLine.Position = UDim2.new(1, -225, 0, 0); statsLine.BorderSizePixel = 0
+
+local statsTitle = Instance.new("TextLabel", statsPanel)
+statsTitle.Size = UDim2.new(1, -28, 0, 28); statsTitle.Position = UDim2.fromOffset(18, 16)
+statsTitle.BackgroundTransparency = 1; statsTitle.Text = "Live Stats"; statsTitle.TextXAlignment = Enum.TextXAlignment.Left
+statsTitle.Font = Enum.Font.GothamBold; statsTitle.TextSize = 18
+
+local statsPlayer = Instance.new("TextLabel", statsPanel)
+statsPlayer.Size = UDim2.new(1, -28, 0, 20); statsPlayer.Position = UDim2.fromOffset(18, 42)
+statsPlayer.BackgroundTransparency = 1; statsPlayer.Text = "Player: @" .. lp.Name; statsPlayer.TextXAlignment = Enum.TextXAlignment.Left
+statsPlayer.Font = Enum.Font.Gotham; statsPlayer.TextSize = 13
+
+local statRows = {}
+local statLabels = { "Mode", "Status", "Stamina", "Bench Hits", "Anti AFK", "NoClip", "Session" }
+for i, k in ipairs(statLabels) do
+	local y = 76 + (i - 1) * 44
+	local l = Instance.new("TextLabel", statsPanel)
+	l.Size = UDim2.new(0.45, -18, 0, 24); l.Position = UDim2.fromOffset(18, y)
+	l.BackgroundTransparency = 1; l.Text = k; l.TextXAlignment = Enum.TextXAlignment.Left; l.Font = Enum.Font.Gotham; l.TextSize = 13
+	local v = Instance.new("TextLabel", statsPanel)
+	v.Size = UDim2.new(0.55, -18, 0, 24); v.Position = UDim2.new(0.45, 0, 0, y)
+	v.BackgroundTransparency = 1; v.Text = "-"; v.TextXAlignment = Enum.TextXAlignment.Right; v.Font = Enum.Font.GothamBold; v.TextSize = 13; v.TextTruncate = Enum.TextTruncate.AtEnd
+	local div = Instance.new("Frame", statsPanel)
+	div.Size = UDim2.new(1, -36, 0, 1); div.Position = UDim2.fromOffset(18, y + 34); div.BorderSizePixel = 0
+	statRows[k] = { label = l, value = v, div = div }
+end
+
+local center = Instance.new("Frame", contentArea)
+center.Size = UDim2.new(1, -294, 1, 0); center.Position = UDim2.fromOffset(69, 0); center.BackgroundTransparency = 1
+
+local searchBox = Instance.new("TextBox", center)
+searchBox.Size = UDim2.new(1, -154, 0, 42); searchBox.Position = UDim2.fromOffset(18, 16)
+searchBox.PlaceholderText = "Search settings..."; searchBox.Text = ""
+searchBox.ClearTextOnFocus = false; searchBox.TextXAlignment = Enum.TextXAlignment.Left
+searchBox.Font = Enum.Font.Gotham; searchBox.TextSize = 14
+Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 10)
+local searchPad = Instance.new("UIPadding", searchBox); searchPad.PaddingLeft = UDim.new(0, 14)
+local searchStroke = Instance.new("UIStroke", searchBox); searchStroke.Thickness = 1
+
+local tabBadge = Instance.new("TextLabel", center)
+tabBadge.Size = UDim2.fromOffset(124, 42); tabBadge.Position = UDim2.new(1, -140, 0, 16)
+tabBadge.Font = Enum.Font.GothamBold; tabBadge.TextSize = 14; tabBadge.Text = "Main"
+Instance.new("UICorner", tabBadge).CornerRadius = UDim.new(0, 10)
+
+-- Popup menu a tendina (per opzioni vere)
+local dropdownPopup = Instance.new("ScrollingFrame", gui)
+dropdownPopup.Name = "SteezyHubIgnore"
+dropdownPopup.Size = UDim2.fromOffset(220, 220)
+dropdownPopup.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+dropdownPopup.BorderSizePixel = 0; dropdownPopup.ScrollBarThickness = 4
+dropdownPopup.CanvasSize = UDim2.new(0, 0, 0, 0); dropdownPopup.AutomaticCanvasSize = Enum.AutomaticSize.Y
+dropdownPopup.Visible = false; dropdownPopup.ZIndex = 2000
+Instance.new("UICorner", dropdownPopup).CornerRadius = UDim.new(0, 10)
+local ddStroke = Instance.new("UIStroke", dropdownPopup); ddStroke.Color = Color3.fromRGB(70, 72, 82); ddStroke.Thickness = 1
+local ddLayout = Instance.new("UIListLayout", dropdownPopup); ddLayout.Padding = UDim.new(0, 4)
+local ddPad = Instance.new("UIPadding", dropdownPopup)
+ddPad.PaddingTop = UDim.new(0, 6); ddPad.PaddingBottom = UDim.new(0, 6); ddPad.PaddingLeft = UDim.new(0, 6); ddPad.PaddingRight = UDim.new(0, 6)
+
+local function closeDropdown()
+	dropdownPopup.Visible = false
+end
+
+local pages = {}
+local tabDefs = {
+	{ id = "Main",     icon = "⌂" },
+	{ id = "Gym",      icon = "⚒" },
+	{ id = "Player",   icon = "☰" },
+	{ id = "Settings", icon = "⚙" },
+}
+
+local themeCallbacks = {}
+local allItems = {}
+
+local function registerSearchable(pageId, frame, titleText)
+	table.insert(allItems, { pageId = pageId, frame = frame, key = titleText:lower() })
+end
+
+local function makeSectionHeader(parent, text)
+	local lbl = Instance.new("TextLabel", parent)
+	lbl.Size = UDim2.new(1, 0, 0, 24); lbl.BackgroundTransparency = 1
+	lbl.Text = text; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 13
+	table.insert(themeCallbacks, function(p) lbl.TextColor3 = p.muted end)
+	return lbl
+end
+
+local function makeRowFrame(parent)
+	local f = Instance.new("Frame", parent)
+	f.Size = UDim2.new(1, 0, 0, 54)
+	Instance.new("UICorner", f).CornerRadius = UDim.new(0, 12)
+	local st = Instance.new("UIStroke", f); st.Thickness = 1
+	table.insert(themeCallbacks, function(p)
+		f.BackgroundColor3 = p.row; f.BackgroundTransparency = 0; st.Color = p.border
+	end)
+	return f
+end
+
+local function addToggleRow(parent, pageId, title, getVal, setVal)
+	local f = makeRowFrame(parent)
+	local lbl = Instance.new("TextLabel", f)
+	lbl.Size = UDim2.new(1, -90, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+
+	local pill = Instance.new("TextButton", f)
+	pill.Size = UDim2.fromOffset(54, 30); pill.Position = UDim2.new(1, -72, 0.5, -15)
+	pill.Text = ""; Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+	local knob = Instance.new("Frame", pill)
+	knob.Size = UDim2.fromOffset(24, 24); Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local function refresh()
+		local p = getPalette()
+		local on = getVal()
+		pill.BackgroundColor3 = on and p.accent or Color3.fromRGB(68, 70, 76)
+		knob.BackgroundColor3 = on and p.accentText or Color3.fromRGB(235, 235, 240)
+		knob.Position = on and UDim2.fromOffset(27, 3) or UDim2.fromOffset(3, 3)
+		lbl.TextColor3 = p.text
+	end
+	pill.MouseButton1Click:Connect(function() setVal(not getVal()); refresh() end)
+	table.insert(themeCallbacks, refresh)
+	registerSearchable(pageId, f, title)
+	refresh()
+	return refresh
+end
+
+local function addDropdownRow(parent, pageId, title, options, getIndex, setIndex)
+	local f = makeRowFrame(parent)
+	local lbl = Instance.new("TextLabel", f)
+	lbl.Size = UDim2.new(0.55, -18, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+
+	local btn = Instance.new("TextButton", f)
+	btn.Size = UDim2.fromOffset(184, 34); btn.Position = UDim2.new(1, -200, 0.5, -17)
+	btn.Font = Enum.Font.GothamMedium; btn.TextSize = 13
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	local st = Instance.new("UIStroke", btn); st.Thickness = 1
+
+	local function refresh()
+		local p = getPalette()
+		lbl.TextColor3 = p.text
+		btn.BackgroundColor3 = p.panel; btn.TextColor3 = p.text; st.Color = p.border
+		local opt = options[math.clamp(getIndex(), 1, #options)]
+		btn.Text = tostring(opt) .. " ▾"
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		if dropdownPopup.Visible then closeDropdown(); return end
+		for _, ch in ipairs(dropdownPopup:GetChildren()) do
+			if ch:IsA("TextButton") then ch:Destroy() end
+		end
+		local p = getPalette()
+		for i, opt in ipairs(options) do
+			local item = Instance.new("TextButton", dropdownPopup)
+			item.Size = UDim2.new(1, 0, 0, 30)
+			item.BackgroundColor3 = (i == getIndex()) and p.accent or p.row
+			item.TextColor3 = (i == getIndex()) and p.accentText or p.text
+			item.Font = Enum.Font.GothamMedium; item.TextSize = 13; item.Text = tostring(opt)
+			item.ZIndex = 2001
+			Instance.new("UICorner", item).CornerRadius = UDim.new(0, 6)
+			item.MouseButton1Click:Connect(function()
+				setIndex(i)
+				refresh()
+				closeDropdown()
+			end)
+		end
+		local h = math.min(#options * 34 + 12, 220)
+		dropdownPopup.Size = UDim2.fromOffset(math.max(btn.AbsoluteSize.X, 190), h)
+		dropdownPopup.Position = UDim2.fromOffset(btn.AbsolutePosition.X, btn.AbsolutePosition.Y + btn.AbsoluteSize.Y + 4)
+		dropdownPopup.Visible = true
+	end)
+
+	table.insert(themeCallbacks, refresh)
+	registerSearchable(pageId, f, title)
+	refresh()
+	return refresh
+end
+
+local function addActionRow(parent, pageId, title, btnText, onAction)
+	local f = makeRowFrame(parent)
+	local lbl = Instance.new("TextLabel", f)
+	lbl.Size = UDim2.new(0.62, -18, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+
+	local btn = Instance.new("TextButton", f)
+	btn.Size = UDim2.fromOffset(120, 34); btn.Position = UDim2.new(1, -136, 0.5, -17)
+	btn.Font = Enum.Font.GothamBold; btn.TextSize = 13; btn.Text = btnText
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	local st = Instance.new("UIStroke", btn); st.Thickness = 1
+
+	local function refresh()
+		local p = getPalette()
+		lbl.TextColor3 = p.text; btn.BackgroundColor3 = p.panel; btn.TextColor3 = p.text; st.Color = p.border
+	end
+	btn.MouseButton1Click:Connect(onAction)
+	table.insert(themeCallbacks, refresh)
+	registerSearchable(pageId, f, title)
+	refresh()
+end
+
+local function addSliderRow(parent, pageId, title, minV, maxV, getVal, setVal, suffix)
+	local f = makeRowFrame(parent)
+	local lbl = Instance.new("TextLabel", f)
+	lbl.Size = UDim2.new(0, 170, 1, 0); lbl.Position = UDim2.fromOffset(18, 0)
+	lbl.BackgroundTransparency = 1; lbl.Text = title; lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 15
+
+	local valBox = Instance.new("TextLabel", f)
+	valBox.Size = UDim2.fromOffset(64, 32); valBox.Position = UDim2.new(1, -80, 0.5, -16)
+	valBox.Font = Enum.Font.GothamBold; valBox.TextSize = 13
+	Instance.new("UICorner", valBox).CornerRadius = UDim.new(0, 8)
+
+	local track = Instance.new("Frame", f)
+	track.Size = UDim2.new(1, -286, 0, 5); track.Position = UDim2.fromOffset(192, 24.5)
+	track.BackgroundColor3 = Color3.fromRGB(78, 80, 88); Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame", track)
+	fill.Size = UDim2.fromScale(0, 1); fill.BackgroundColor3 = Color3.new(1, 1, 1)
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame", track)
+	knob.Size = UDim2.fromOffset(16, 16); knob.AnchorPoint = Vector2.new(0.5, 0.5); knob.Position = UDim2.new(0, 0, 0.5, 0)
+	knob.BackgroundColor3 = Color3.new(1, 1, 1); Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local dragging = false
+	local function refresh()
+		local p = getPalette()
+		local v = math.clamp(getVal(), minV, maxV)
+		local alpha = (maxV > minV) and ((v - minV) / (maxV - minV)) or 0
+		lbl.TextColor3 = p.text; valBox.BackgroundColor3 = p.panel; valBox.TextColor3 = p.text
+		valBox.Text = tostring(math.round(v)) .. (suffix or "")
+		fill.BackgroundColor3 = p.accent; knob.BackgroundColor3 = p.accent
+		fill.Size = UDim2.fromScale(alpha, 1); knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+	end
+
+	local function updateFromInput(posX)
+		local alpha = math.clamp((posX - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		setVal(math.round(minV + alpha * (maxV - minV))); refresh()
+	end
+
+	track.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true; updateFromInput(inp.Position.X)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			updateFromInput(inp.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then dragging = false end
+	end)
+	table.insert(themeCallbacks, refresh); registerSearchable(pageId, f, title); refresh()
+	return refresh
+end
+
+for _, t in ipairs(tabDefs) do
+	local sf = Instance.new("ScrollingFrame", center)
+	sf.Name = t.id; sf.Size = UDim2.new(1, -36, 1, -74); sf.Position = UDim2.fromOffset(18, 68)
+	sf.BackgroundTransparency = 1; sf.BorderSizePixel = 0; sf.ScrollBarThickness = 4
+	sf.CanvasSize = UDim2.new(0, 0, 0, 0); sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	sf.Visible = (t.id == "Main")
+	local list = Instance.new("UIListLayout", sf); list.Padding = UDim.new(0, 10); list.SortOrder = Enum.SortOrder.LayoutOrder
+	pages[t.id] = sf
+end
+
+local benchLabels = {}
+for _, p in ipairs(BenchPresets) do table.insert(benchLabels, p.label) end
+local weightLabels = {}
+for _, w in ipairs(DumbbellWeights) do table.insert(weightLabels, w.label) end
+local spotNames = {}
+for _, c in ipairs(Coords) do table.insert(spotNames, c.name) end
+local keyNames = {}
+for _, k in ipairs(ToggleKeys) do table.insert(keyNames, k.Name) end
+
+-- Tab Main
+makeSectionHeader(pages.Main, "Gym Automation")
+addToggleRow(pages.Main, "Main", "Auto Treadmill", function() return State.running and State.mode == "Treadmill" end, function(v) if v then startMode("Treadmill") else stopAll(true) end end)
+addToggleRow(pages.Main, "Main", "Auto Dumbbell", function() return State.running and State.mode == "Dumbbell" end, function(v) if v then startMode("Dumbbell") else stopAll(true) end end)
+addToggleRow(pages.Main, "Main", "Auto Pull Ups", function() return State.running and State.mode == "PullUps" end, function(v) if v then startMode("PullUps") else stopAll(true) end end)
+addToggleRow(pages.Main, "Main", "Auto Bench Press", function() return State.running and State.mode == "Bench" end, function(v) if v then startMode("Bench") else stopAll(true) end end)
+addDropdownRow(pages.Main, "Main", "Bench Preset", benchLabels, function() return State.benchPresetIndex end, function(i) State.benchPresetIndex = i end)
+makeSectionHeader(pages.Main, "Other")
+addToggleRow(pages.Main, "Main", "Anti AFK", function() return State.antiAfk end, function(v) State.antiAfk = v end)
+addToggleRow(pages.Main, "Main", "Auto Refill Stamina", function() return State.autoRefill end, function(v) State.autoRefill = v end)
+
+-- Tab Gym (ex Shop/Pets)
+makeSectionHeader(pages.Gym, "Weights & Bench")
+addDropdownRow(pages.Gym, "Gym", "Dumbbell Weight", weightLabels, function() return State.dumbbellWeightIndex end, function(i) State.dumbbellWeightIndex = i end)
+addDropdownRow(pages.Gym, "Gym", "Bench Load", benchLabels, function() return State.benchPresetIndex end, function(i) State.benchPresetIndex = i end)
+makeSectionHeader(pages.Gym, "Treadmill & Assist")
+addDropdownRow(pages.Gym, "Gym", "Treadmill Mode", TreadModes, function() return State.treadModeIndex end, function(i) State.treadModeIndex = i end)
+addToggleRow(pages.Gym, "Gym", "Macro Walk Gym", function() return State.macroWalkGym end, function(v) State.macroWalkGym = v end)
+addToggleRow(pages.Gym, "Gym", "Auto Start Workout", function() return State.autoStartWorkout end, function(v) State.autoStartWorkout = v end)
+
+-- Tab Player
+makeSectionHeader(pages.Player, "Movement")
+addToggleRow(pages.Player, "Player", "WalkSpeed Override", function() return State.walkSpeedEnabled end, function(v) State.walkSpeedEnabled = v end)
+addSliderRow(pages.Player, "Player", "Walk Speed", 16, 80, function() return State.walkSpeed end, function(v) State.walkSpeed = v end, "")
+addToggleRow(pages.Player, "Player", "JumpPower Override", function() return State.jumpPowerEnabled end, function(v) State.jumpPowerEnabled = v end)
+addSliderRow(pages.Player, "Player", "Jump Power", 50, 150, function() return State.jumpPower end, function(v) State.jumpPower = v end, "")
+addToggleRow(pages.Player, "Player", "Infinite Jump", function() return State.infiniteJump end, function(v) State.infiniteJump = v end)
+addToggleRow(pages.Player, "Player", "NoClip", function() return State.noclip end, function(v) State.noclip = v end)
+makeSectionHeader(pages.Player, "Teleport")
+addDropdownRow(pages.Player, "Player", "Location", spotNames, function() return State.teleportIndex end, function(i) State.teleportIndex = i end)
+addActionRow(pages.Player, "Player", "Teleport to Location", "Go", function() teleportToSpot(State.teleportIndex) end)
+
+-- Tab Settings
+makeSectionHeader(pages.Settings, "Interface")
+addDropdownRow(pages.Settings, "Settings", "Theme", Themes, function() return State.themeIndex end, function(i) State.themeIndex = i; applyTheme() end)
+addDropdownRow(pages.Settings, "Settings", "Toggle Key", keyNames, function() return State.toggleKeyIndex end, function(i) State.toggleKeyIndex = i end)
+addToggleRow(pages.Settings, "Settings", "Anti AFK", function() return State.antiAfk end, function(v) State.antiAfk = v end)
+makeSectionHeader(pages.Settings, "Config")
+addActionRow(pages.Settings, "Settings", "Stop All Modes", "Stop", function() stopAll(true) end)
+
+local tabBtns = {}
+local function selectTab(id)
+	closeDropdown()
+	tabBadge.Text = id
+	local q = searchBox.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+	for k, sf in pairs(pages) do sf.Visible = (q ~= "") or (k == id) end
+	for _, it in ipairs(allItems) do
+		if q == "" then it.frame.Visible = (it.pageId == id)
+		else it.frame.Visible = it.key:find(q, 1, true) ~= nil end
+	end
+	applyTheme()
+end
+
+for i, t in ipairs(tabDefs) do
+	local b = Instance.new("TextButton", sidebar)
+	b.Size = UDim2.fromOffset(44, 44); b.Position = UDim2.fromOffset(12, 16 + (i - 1) * 56)
+	b.Text = t.icon; b.Font = Enum.Font.GothamBold; b.TextSize = 18
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+	b.MouseButton1Click:Connect(function() selectTab(t.id) end)
+	tabBtns[t.id] = b
+end
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function() selectTab(tabBadge.Text) end)
+
+function applyTheme()
+	local p = getPalette()
+	root.BackgroundColor3 = p.bg; rootStroke.Color = p.border
+	reopenBtn.BackgroundColor3 = p.panel; reopenBtn.TextColor3 = p.text; reopenStroke.Color = p.border
+	titleLbl.TextColor3 = p.text; topLine.BackgroundColor3 = p.border; sideLine.BackgroundColor3 = p.border; statsLine.BackgroundColor3 = p.border
+	statsTitle.TextColor3 = p.text; statsPlayer.TextColor3 = p.muted
+	searchBox.BackgroundColor3 = p.panel; searchBox.TextColor3 = p.text; searchBox.PlaceholderColor3 = p.muted; searchStroke.Color = p.border
+	tabBadge.BackgroundColor3 = p.accent; tabBadge.TextColor3 = p.accentText
+	dropdownPopup.BackgroundColor3 = p.panel; ddStroke.Color = p.border
+	for _, b in pairs(winControls:GetChildren()) do if b:IsA("TextButton") then b.TextColor3 = p.muted end end
+	for id, b in pairs(tabBtns) do
+		local active = (tabBadge.Text == id)
+		b.BackgroundColor3 = active and p.row or Color3.fromRGB(0, 0, 0)
+		b.BackgroundTransparency = active and 0 or 1
+		b.TextColor3 = active and p.text or p.muted
+	end
+	for _, row in pairs(statRows) do row.label.TextColor3 = p.muted; row.value.TextColor3 = p.text; row.div.BackgroundColor3 = p.border end
+	for _, cb in ipairs(themeCallbacks) do cb(p) end
+end
+applyTheme()
+
+local uisConn = UserInputService.InputBegan:Connect(function(inp, gpe)
+	if gpe then return end
+	if inp.KeyCode == ToggleKeys[State.toggleKeyIndex] then
+		closeDropdown()
+		local nextVis = not root.Visible
+		root.Visible = nextVis; reopenBtn.Visible = not nextVis
+	end
+end)
+
+local jumpConn = UserInputService.JumpRequest:Connect(function()
+	if not State.infiniteJump then return end
+	local _, hum = getHRP()
+	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+local afkConn = lp.Idled:Connect(function()
+	if not State.antiAfk then return end
+	pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
+end)
+
+local function fmtSession(sec)
+	sec = math.max(0, math.floor(sec))
+	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
+end
+
+local lastStatsUpdate = 0
+local hb = RunService.Stepped:Connect(function()
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		if State.walkSpeedEnabled then hum.WalkSpeed = State.walkSpeed end
+		if State.jumpPowerEnabled then hum.UseJumpPower = true; hum.JumpPower = State.jumpPower end
+	end
+	if State.noclip and char then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
+		end
+	end
+	local now = os.clock()
+	if (now - lastStatsUpdate) >= 0.25 then
+		lastStatsUpdate = now
+		local c, m = getStamina()
+		statRows["Mode"].value.Text = State.mode
+		statRows["Status"].value.Text = State.status
+		statRows["Stamina"].value.Text = (c and m) and (c .. "/" .. m) or "-"
+		statRows["Bench Hits"].value.Text = tostring(State.benchHits)
+		statRows["Anti AFK"].value.Text = State.antiAfk and "ON" or "OFF"
+		statRows["NoClip"].value.Text = State.noclip and "ON" or "OFF"
+		statRows["Session"].value.Text = fmtSession(os.clock() - State.sessionStart)
+	end
+end)
+
+env.SteezyHubStop = function()
+	stopAll(true)
+	hb:Disconnect(); uisConn:Disconnect(); jumpConn:Disconnect(); afkConn:Disconnect()
+	gui:Destroy(); env.SteezyHubStop = nil
+end
