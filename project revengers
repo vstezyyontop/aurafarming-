@@ -1,5 +1,5 @@
--- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Treadmill Mount Fix (v6.39)
-print("[Steezy Hub Gym] Avvio (v6.39)...")
+-- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Treadmill Mount Fix (v6.40)
+print("[Steezy Hub Gym] Avvio (v6.40)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -390,17 +390,20 @@ local function findPopupButtonByText(keywords)
 end
 
 local function mountStation(keywords, stepCounter)
-	fireNearbyPrompts(keywords); fireNearbyClickDetectors()
-	setKey("E", true); task.wait(0.11); setKey("E", false)
+	local fired = fireNearbyPrompts(keywords)
+	fireNearbyClickDetectors()
 	local pg = lp:FindFirstChildOfClass("PlayerGui")
 	local promptUi = pg and pg:FindFirstChild("GX_DoorPromptUI")
 	if promptUi and promptUi:IsA("BillboardGui") and promptUi.Enabled then
 		for _, d in ipairs(promptUi:GetDescendants()) do
-			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); break end
+			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); fired = true; break end
 		end
 	end
-	if stepCounter and (stepCounter % 4 == 0) then
-		local stepKey = (stepCounter % 8 == 0) and "A" or "D"
+	if not fired or (stepCounter and stepCounter % 2 == 1) then
+		setKey("E", true); task.wait(0.11); setKey("E", false)
+	end
+	if stepCounter and (stepCounter % 5 == 0) then
+		local stepKey = (stepCounter % 10 == 0) and "A" or "D"
 		setKey(stepKey, true); task.wait(0.14); setKey(stepKey, false)
 	end
 end
@@ -474,7 +477,7 @@ local function waitFullStamina(id, label)
 	return false
 end
 
--- TREADMILL (FIX SALITA INTERMITTENTE)
+-- TREADMILL (v6.40: NO CFrame Lerp, Sit Reset + Anti Double-Toggle)
 local function getTreadmillNodes()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	local ui = pg:FindFirstChild("GX_TreadmillUI")
@@ -501,25 +504,12 @@ local function isTreadmillMounted()
 	return false
 end
 
-local function nudgeTowardClosestTreadmill()
-	local hrp, hum = getHRP(); if not hrp then return end
-	local spots = getCoordsByRole("treadmill")
-	local bestSpot, bestDist = nil, math.huge
-	for _, s in ipairs(spots) do
-		local d = (hrp.Position - s.pos).Magnitude
-		if d < bestDist then bestDist, bestSpot = d, s end
-	end
-	if bestSpot and bestDist > 1.5 and bestDist < 25 then
-		if hum and hum.Sit then hum.Sit = false end
-		hrp.CFrame = CFrame.lookAt(
-			Vector3.new(hrp.Position.X, hrp.Position.Y, hrp.Position.Z):Lerp(bestSpot.pos, 0.25),
-			Vector3.new(bestSpot.pos.X, hrp.Position.Y, bestSpot.pos.Z)
-		)
-	end
-end
-
 local function mountTreadmillStep(stepCounter)
-	if stepCounter % 3 == 0 then nudgeTowardClosestTreadmill() end
+	local _, hum = getHRP()
+	if hum and hum.Sit and (stepCounter % 4 == 0) then
+		hum.Sit = false
+		task.wait(0.12)
+	end
 	mountStation({ "treadmill", "run", "cardio", "mount" }, stepCounter)
 	local popupBtn = findPopupButtonByText({ "treadmill", "start", "run", "use" })
 	if popupBtn then forceClickGui(popupBtn, true) end
@@ -529,10 +519,13 @@ end
 local function spamTreadmillE(id, maxDuration)
 	local t0, count = os.clock(), 0
 	while State.running and State.runId == id and (os.clock() - t0) < (maxDuration or State.treadRemountSpamSec) do
-		if isTreadmillMounted() then releaseAll(); return true end
+		if isTreadmillMounted() then
+			task.wait(0.25)
+			if isTreadmillMounted() then releaseAll(); return true end
+		end
 		count += 1
 		mountTreadmillStep(count)
-		task.wait(0.16)
+		task.wait(0.24)
 	end
 	releaseAll(); return isTreadmillMounted()
 end
@@ -549,7 +542,7 @@ local function isAlreadyOnPullUps()
 end
 
 local function remountAndRestartExercise(modeName, id)
-	releaseAll(); State.status = modeName .. ": riavvio da capo..."; task.wait(0.15)
+	releaseAll(); State.status = modeName .. ": riavvio da capo..."; task.wait(0.2)
 	if modeName == "Treadmill" then
 		ensureGymSpot("treadmill", id)
 		if spamTreadmillE(id, State.treadRemountSpamSec) then return true end
@@ -567,11 +560,12 @@ local function remountAndRestartExercise(modeName, id)
 end
 
 local function loopTreadmill(id)
-	local failedMounts = 0
+	local spotFailStreak = 0
 	while State.running and State.runId == id do
 		ensureGymSpot("treadmill", id)
 		local lastClick, mountStep, lastIndX, lastTime, velX, mountedAt, mountStart = 0, 0, nil, nil, 0, 0, os.clock()
 		local mountedThisCycle = false
+		local confirmedTicks = 0
 		while State.running and State.runId == id do
 			if hasStaminaDepleted() then break end
 			local mode = TreadModes[State.treadModeIndex] or "AutoBar"
@@ -579,26 +573,30 @@ local function loopTreadmill(id)
 			local ui, z2, ind = getTreadmillNodes()
 			local c, m = getStamina()
 			if ui and (z2 and ind or isTreadmillMounted()) then
-				mountedThisCycle = true
-				failedMounts = 0
+				confirmedTicks += 1
+				if confirmedTicks >= 2 then
+					mountedThisCycle = true
+					spotFailStreak = 0
+				end
 				if mountedAt == 0 then mountedAt = now end
 			else
+				confirmedTicks = 0
 				mountedAt = 0
 			end
 			if not ui then
-				if (now - mountStart) > 6.5 then
-					failedMounts += 1
+				if (now - mountStart) > 8.5 then
+					spotFailStreak += 1
 					local spots = getCoordsByRole("treadmill")
-					if #spots > 1 then
+					if #spots > 1 and spotFailStreak >= 1 then
 						State.gymSlotIndex = (State.gymSlotIndex % #spots) + 1
 						State.status = "Treadmill: cambio spot / retry..."
-						releaseAll(); task.wait(0.25); break
+						releaseAll(); task.wait(0.3); break
 					end
 					mountStart = now
 				end
-				if (now - lastClick) >= 0.28 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
+				if (now - lastClick) >= 0.34 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
 			elseif not (z2 and ind) then
-				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.16) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
+				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.18) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
 			elseif mode == "ClickLeft" then
 				if (now - lastClick) >= State.treadClickCooldown then clickMouse(); lastClick = now; State.status = "Treadmill: ClickLeft" end
 			elseif mode == "Pulse" then
@@ -635,8 +633,8 @@ local function loopTreadmill(id)
 		if not State.running or State.runId ~= id then break end
 		if mountedThisCycle or hasStaminaDepleted() then
 			if not waitFullStamina(id, "Treadmill") then break end
-			if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.15) end
-		elseif failedMounts >= 2 then
+			if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.2) end
+		else
 			task.wait(0.35)
 		end
 	end
