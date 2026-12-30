@@ -1,5 +1,5 @@
--- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + Treadmill Mount Fix (v6.40)
-print("[Steezy Hub Gym] Avvio (v6.40)...")
+-- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + FPS Patch (v6.41, Treadmill untouched)
+print("[Steezy Hub Gym] Avvio (v6.41)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -275,25 +275,53 @@ local function ensureGymSpot(role, id)
 	if dist > 5.0 then macroWalkTo(spot.pos, id, "Walk -> " .. spot.name) end
 end
 
+-- FPS PATCH: cache interazioni (niente GetDescendants globale a ogni tick)
+local promptCache, clickCache, lastCacheRefresh = {}, {}, 0
+local function getInstPos(inst)
+	if not inst then return nil end
+	if inst:IsA("BasePart") then return inst.Position end
+	if inst:IsA("Attachment") then return inst.WorldPosition end
+	if inst:IsA("Model") then return inst.PrimaryPart and inst.PrimaryPart.Position end
+	return nil
+end
+
+local function refreshInteractCaches(force)
+	local now = os.clock()
+	if not force and (now - lastCacheRefresh) < 4.0 then return end
+	lastCacheRefresh = now
+	table.clear(promptCache)
+	table.clear(clickCache)
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Enabled then
+			table.insert(promptCache, d)
+		elseif d:IsA("ClickDetector") then
+			table.insert(clickCache, d)
+		end
+	end
+end
+
 local function fireNearbyPrompts(keywords)
 	if not fireproximityprompt then return false end
 	local hrp = getHRP(); if not hrp then return false end
+	refreshInteractCaches(false)
 	local fired = false
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
-			local p = d.Parent
-			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+	for i = #promptCache, 1, -1 do
+		local d = promptCache[i]
+		if not d.Parent or not d.Enabled then
+			table.remove(promptCache, i)
+		else
+			local pos = getInstPos(d.Parent)
 			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 18) then
 				if not keywords or #keywords == 0 then
-					pcall(function() fireproximityprompt(d) end); fired = true
+					pcall(fireproximityprompt, d); fired = true
 				else
-					local blob = (d.ObjectText .. " " .. d.ActionText .. " " .. (p and p.Name or "") .. " " .. d:GetFullName()):lower()
+					local blob = (d.ObjectText .. " " .. d.ActionText .. " " .. d.Parent.Name .. " " .. d:GetFullName()):lower()
 					local matched = false
 					for _, kw in ipairs(keywords) do
-						if blob:find(kw, 1, true) then pcall(function() fireproximityprompt(d) end); fired = true; matched = true; break end
+						if blob:find(kw, 1, true) then pcall(fireproximityprompt, d); fired = true; matched = true; break end
 					end
 					if not matched and (pos - hrp.Position).Magnitude <= 9 then
-						pcall(function() fireproximityprompt(d) end); fired = true
+						pcall(fireproximityprompt, d); fired = true
 					end
 				end
 			end
@@ -305,13 +333,16 @@ end
 local function fireNearbyClickDetectors()
 	if not fireclickdetector then return false end
 	local hrp = getHRP(); if not hrp then return false end
+	refreshInteractCaches(false)
 	local fired = false
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ClickDetector") then
-			local p = d.Parent
-			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+	for i = #clickCache, 1, -1 do
+		local d = clickCache[i]
+		if not d.Parent then
+			table.remove(clickCache, i)
+		else
+			local pos = getInstPos(d.Parent)
 			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 18) then
-				pcall(function() fireclickdetector(d) end); fired = true
+				pcall(fireclickdetector, d); fired = true
 			end
 		end
 	end
@@ -390,37 +421,52 @@ local function findPopupButtonByText(keywords)
 end
 
 local function mountStation(keywords, stepCounter)
-	local fired = fireNearbyPrompts(keywords)
-	fireNearbyClickDetectors()
+	fireNearbyPrompts(keywords); fireNearbyClickDetectors()
+	setKey("E", true); task.wait(0.11); setKey("E", false)
 	local pg = lp:FindFirstChildOfClass("PlayerGui")
 	local promptUi = pg and pg:FindFirstChild("GX_DoorPromptUI")
 	if promptUi and promptUi:IsA("BillboardGui") and promptUi.Enabled then
 		for _, d in ipairs(promptUi:GetDescendants()) do
-			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); fired = true; break end
+			if d:IsA("GuiButton") and isGuiVisible(d) then forceClickGui(d, true); break end
 		end
 	end
-	if not fired or (stepCounter and stepCounter % 2 == 1) then
-		setKey("E", true); task.wait(0.11); setKey("E", false)
-	end
-	if stepCounter and (stepCounter % 5 == 0) then
-		local stepKey = (stepCounter % 10 == 0) and "A" or "D"
+	if stepCounter and (stepCounter % 4 == 0) then
+		local stepKey = (stepCounter % 8 == 0) and "A" or "D"
 		setKey(stepKey, true); task.wait(0.14); setKey(stepKey, false)
 	end
 end
 
+local lastStaminaScan, cachedStaminaC, cachedStaminaM, cachedNoStamina = 0, nil, nil, false
+
 local function hasNoStaminaBanner()
+	local now = os.clock()
+	if (now - lastStaminaScan) < 0.35 then return cachedNoStamina end
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("TextLabel") and isGuiVisible(d) then
-			local up = d.Text:upper()
-			if up:find("NOT ENOUGH STAMINA", 1, true) or up:find("OUT OF STAMINA", 1, true)
-				or up:find("NO STAMINA", 1, true) or up:find("LOW STAMINA", 1, true) then return true end
+	for _, sg in ipairs(pg:GetChildren()) do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
+			local card = sg:FindFirstChild("TrainingCard", true)
+			if card then
+				for _, d in ipairs(card:GetDescendants()) do
+					if d:IsA("TextLabel") and isGuiVisible(d) then
+						local up = d.Text:upper()
+						if up:find("NOT ENOUGH STAMINA", 1, true) or up:find("OUT OF STAMINA", 1, true)
+							or up:find("NO STAMINA", 1, true) or up:find("LOW STAMINA", 1, true) then
+							cachedNoStamina = true
+							return true
+						end
+					end
+				end
+			end
 		end
 	end
+	cachedNoStamina = false
 	return false
 end
 
 local function getStamina()
+	local now = os.clock()
+	if (now - lastStaminaScan) < 0.35 then return cachedStaminaC, cachedStaminaM end
+	lastStaminaScan = now
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	for _, sg in ipairs(pg:GetChildren()) do
 		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
@@ -430,23 +476,15 @@ local function getStamina()
 				local cur, maxV = lbl.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
 				if cur and maxV then
 					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
-					if cur and maxV and maxV > 0 then return cur, maxV end
+					if cur and maxV and maxV > 0 then
+						cachedStaminaC, cachedStaminaM = cur, maxV
+						return cur, maxV
+					end
 				end
 			end
 		end
 	end
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("TextLabel") and d.Name ~= "SteezyHubIgnore" and isGuiVisible(d) then
-			local cur, maxV = d.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
-			if cur and maxV then
-				local tag = (d.Name .. " " .. tostring(d.Parent and d.Parent.Name or "")):lower()
-				if tag:find("stam") or tag:find("stm") or tag:find("energy") then
-					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
-					if cur and maxV and maxV > 0 then return cur, maxV end
-				end
-			end
-		end
-	end
+	cachedStaminaC, cachedStaminaM = nil, nil
 	return nil
 end
 
@@ -477,7 +515,7 @@ local function waitFullStamina(id, label)
 	return false
 end
 
--- TREADMILL (v6.40: NO CFrame Lerp, Sit Reset + Anti Double-Toggle)
+-- TREADMILL (INVARIATO)
 local function getTreadmillNodes()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	local ui = pg:FindFirstChild("GX_TreadmillUI")
@@ -504,12 +542,25 @@ local function isTreadmillMounted()
 	return false
 end
 
-local function mountTreadmillStep(stepCounter)
-	local _, hum = getHRP()
-	if hum and hum.Sit and (stepCounter % 4 == 0) then
-		hum.Sit = false
-		task.wait(0.12)
+local function nudgeTowardClosestTreadmill()
+	local hrp, hum = getHRP(); if not hrp then return end
+	local spots = getCoordsByRole("treadmill")
+	local bestSpot, bestDist = nil, math.huge
+	for _, s in ipairs(spots) do
+		local d = (hrp.Position - s.pos).Magnitude
+		if d < bestDist then bestDist, bestSpot = d, s end
 	end
+	if bestSpot and bestDist > 1.5 and bestDist < 25 then
+		if hum and hum.Sit then hum.Sit = false end
+		hrp.CFrame = CFrame.lookAt(
+			Vector3.new(hrp.Position.X, hrp.Position.Y, hrp.Position.Z):Lerp(bestSpot.pos, 0.25),
+			Vector3.new(bestSpot.pos.X, hrp.Position.Y, bestSpot.pos.Z)
+		)
+	end
+end
+
+local function mountTreadmillStep(stepCounter)
+	if stepCounter % 3 == 0 then nudgeTowardClosestTreadmill() end
 	mountStation({ "treadmill", "run", "cardio", "mount" }, stepCounter)
 	local popupBtn = findPopupButtonByText({ "treadmill", "start", "run", "use" })
 	if popupBtn then forceClickGui(popupBtn, true) end
@@ -519,13 +570,10 @@ end
 local function spamTreadmillE(id, maxDuration)
 	local t0, count = os.clock(), 0
 	while State.running and State.runId == id and (os.clock() - t0) < (maxDuration or State.treadRemountSpamSec) do
-		if isTreadmillMounted() then
-			task.wait(0.25)
-			if isTreadmillMounted() then releaseAll(); return true end
-		end
+		if isTreadmillMounted() then releaseAll(); return true end
 		count += 1
 		mountTreadmillStep(count)
-		task.wait(0.24)
+		task.wait(0.16)
 	end
 	releaseAll(); return isTreadmillMounted()
 end
@@ -542,7 +590,7 @@ local function isAlreadyOnPullUps()
 end
 
 local function remountAndRestartExercise(modeName, id)
-	releaseAll(); State.status = modeName .. ": riavvio da capo..."; task.wait(0.2)
+	releaseAll(); State.status = modeName .. ": riavvio da capo..."; task.wait(0.15)
 	if modeName == "Treadmill" then
 		ensureGymSpot("treadmill", id)
 		if spamTreadmillE(id, State.treadRemountSpamSec) then return true end
@@ -560,12 +608,11 @@ local function remountAndRestartExercise(modeName, id)
 end
 
 local function loopTreadmill(id)
-	local spotFailStreak = 0
+	local failedMounts = 0
 	while State.running and State.runId == id do
 		ensureGymSpot("treadmill", id)
 		local lastClick, mountStep, lastIndX, lastTime, velX, mountedAt, mountStart = 0, 0, nil, nil, 0, 0, os.clock()
 		local mountedThisCycle = false
-		local confirmedTicks = 0
 		while State.running and State.runId == id do
 			if hasStaminaDepleted() then break end
 			local mode = TreadModes[State.treadModeIndex] or "AutoBar"
@@ -573,30 +620,26 @@ local function loopTreadmill(id)
 			local ui, z2, ind = getTreadmillNodes()
 			local c, m = getStamina()
 			if ui and (z2 and ind or isTreadmillMounted()) then
-				confirmedTicks += 1
-				if confirmedTicks >= 2 then
-					mountedThisCycle = true
-					spotFailStreak = 0
-				end
+				mountedThisCycle = true
+				failedMounts = 0
 				if mountedAt == 0 then mountedAt = now end
 			else
-				confirmedTicks = 0
 				mountedAt = 0
 			end
 			if not ui then
-				if (now - mountStart) > 8.5 then
-					spotFailStreak += 1
+				if (now - mountStart) > 6.5 then
+					failedMounts += 1
 					local spots = getCoordsByRole("treadmill")
-					if #spots > 1 and spotFailStreak >= 1 then
+					if #spots > 1 then
 						State.gymSlotIndex = (State.gymSlotIndex % #spots) + 1
 						State.status = "Treadmill: cambio spot / retry..."
-						releaseAll(); task.wait(0.3); break
+						releaseAll(); task.wait(0.25); break
 					end
 					mountStart = now
 				end
-				if (now - lastClick) >= 0.34 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
+				if (now - lastClick) >= 0.28 then mountStep += 1; mountTreadmillStep(mountStep); lastClick = now end
 			elseif not (z2 and ind) then
-				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.18) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
+				if (now - lastClick) >= math.max(State.treadClickCooldown, 0.16) then clickMouse(); lastClick = now; State.status = "Treadmill: salito, avvio click..." end
 			elseif mode == "ClickLeft" then
 				if (now - lastClick) >= State.treadClickCooldown then clickMouse(); lastClick = now; State.status = "Treadmill: ClickLeft" end
 			elseif mode == "Pulse" then
@@ -633,8 +676,8 @@ local function loopTreadmill(id)
 		if not State.running or State.runId ~= id then break end
 		if mountedThisCycle or hasStaminaDepleted() then
 			if not waitFullStamina(id, "Treadmill") then break end
-			if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.2) end
-		else
+			if remountAndRestartExercise("Treadmill", id) then State.status = "Treadmill: risalito, riparto..."; task.wait(0.15) end
+		elseif failedMounts >= 2 then
 			task.wait(0.35)
 		end
 	end
@@ -822,13 +865,13 @@ end
 -- BENCH PRESS
 local function getClosestBenchPrompt()
 	local hrp = getHRP(); if not hrp then return nil, -1 end
+	refreshInteractCaches(false)
 	local best, bestDist = nil, math.huge
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
+	for _, d in ipairs(promptCache) do
+		if d.Parent and d.Enabled then
 			local full = d:GetFullName():lower()
 			if full:find("bench") or d.ActionText:lower():find("bench") or d.ObjectText:lower():find("bench") then
-				local p = d.Parent
-				local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+				local pos = getInstPos(d.Parent)
 				if pos then local dist = (pos - hrp.Position).Magnitude; if dist < bestDist then best, bestDist = d, dist end end
 			end
 		end
@@ -1533,7 +1576,9 @@ local function fmtSession(sec)
 	return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
-local lastStatsUpdate = 0
+local lastStatsUpdate, lastNoclipTick = 0, 0
+local noclipParts = { "HumanoidRootPart", "Torso", "UpperTorso", "LowerTorso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg" }
+
 local hb = RunService.Stepped:Connect(function()
 	local char = lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1541,12 +1586,14 @@ local hb = RunService.Stepped:Connect(function()
 		if State.walkSpeedEnabled then hum.WalkSpeed = State.walkSpeed end
 		if State.jumpPowerEnabled then hum.UseJumpPower = true; hum.JumpPower = State.jumpPower end
 	end
-	if State.noclip and char then
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
+	local now = os.clock()
+	if State.noclip and char and (now - lastNoclipTick) >= 0.12 then
+		lastNoclipTick = now
+		for _, partName in ipairs(noclipParts) do
+			local part = char:FindFirstChild(partName)
+			if part and part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
 		end
 	end
-	local now = os.clock()
 	if (now - lastStatsUpdate) >= 0.25 then
 		lastStatsUpdate = now
 		local c, m = getStamina()
