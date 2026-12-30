@@ -1,5 +1,5 @@
--- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + FPS Patch (v6.41, Treadmill untouched)
-print("[Steezy Hub Gym] Avvio (v6.41)...")
+-- Steezy Hub | Gym + Dropdowns + RightAlt + Windowed Dumbbell Fix + FPS Patch + PullUps Fix (v6.42, Treadmill untouched)
+print("[Steezy Hub Gym] Avvio (v6.42)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -578,8 +578,20 @@ local function spamTreadmillE(id, maxDuration)
 	releaseAll(); return isTreadmillMounted()
 end
 
+-- PULL UPS (FIX v6.42)
 local function isAlreadyOnPullUps()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
+	local pullUi = pg:FindFirstChild("GX_PullUpsUI") or pg:FindFirstChild("GX_PullUpUI")
+	if pullUi and pullUi:IsA("ScreenGui") and pullUi.Enabled then return true end
+	for _, sg in ipairs(pg:GetChildren()) do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
+			local n = sg.Name:lower()
+			if n:find("pull") or n:find("chin") then
+				local card = sg:FindFirstChild("TrainingCard", true)
+				if card and isGuiVisible(card) then return true end
+			end
+		end
+	end
 	for _, d in ipairs(pg:GetDescendants()) do
 		if d:IsA("TextLabel") and d.Name ~= "SteezyHubIgnore" and isGuiVisible(d) then
 			local up = d.Text:upper()
@@ -587,6 +599,18 @@ local function isAlreadyOnPullUps()
 		end
 	end
 	return false
+end
+
+local function mountPullUpsStep(attempt)
+	local _, hum = getHRP()
+	if hum and hum.Sit and (attempt % 3 == 0) then
+		hum.Sit = false
+		task.wait(0.10)
+	end
+	if attempt == 1 then refreshInteractCaches(true) end
+	mountStation({ "pull", "bar", "chin", "up", "gym" }, attempt)
+	local popupBtn = findPopupButtonByText({ "pull", "start", "use", "hang" })
+	if popupBtn then forceClickGui(popupBtn, true) end
 end
 
 local function remountAndRestartExercise(modeName, id)
@@ -600,7 +624,8 @@ local function remountAndRestartExercise(modeName, id)
 		for attempt = 1, 8 do
 			if not State.running or State.runId ~= id or isAlreadyOnPullUps() then break end
 			State.status = string.format("Pull Ups: risalgo (%d)...", attempt)
-			triggerInteractPrompt(true); task.wait(0.7)
+			mountPullUpsStep(attempt)
+			task.wait(0.65)
 		end
 		return isAlreadyOnPullUps()
 	end
@@ -838,20 +863,32 @@ local function loopDumbbell(id)
 	end
 end
 
--- PULL UPS
+-- PULL UPS (LOOP FIXATO)
 local function loopPullUps(id)
 	while State.running and State.runId == id do
 		ensureGymSpot("pullups", id)
-		local mountAttempts = 0
-		while State.running and State.runId == id and not isAlreadyOnPullUps() do
-			mountAttempts += 1; State.status = string.format("Pull Ups: salgo (#%d)...", mountAttempts)
-			triggerInteractPrompt(true); task.wait(0.85)
-			if mountAttempts >= 6 then break end
+		local mountAttempts, mounted = 0, false
+		while State.running and State.runId == id do
+			if isAlreadyOnPullUps() then mounted = true; break end
+			mountAttempts += 1
+			State.status = string.format("Pull Ups: salgo (#%d)...", mountAttempts)
+			mountPullUpsStep(mountAttempts)
+			task.wait(0.75)
+			if isAlreadyOnPullUps() then mounted = true; break end
+			if mountAttempts >= 7 then break end
+		end
+		if not mounted then
+			local spots = getCoordsByRole("pullups")
+			if #spots > 1 then State.gymSlotIndex = (State.gymSlotIndex % #spots) + 1 end
+			State.status = "Pull Ups: cambio sbarra / retry..."
+			task.wait(0.3)
+			continue
 		end
 		local t0, lastActive = os.clock(), os.clock()
 		while State.running and State.runId == id do
 			if hasStaminaDepleted() then break end
-			if isAlreadyOnPullUps() then lastActive = os.clock() elseif (os.clock() - lastActive) > 3.5 then break end
+			if isAlreadyOnPullUps() or getStamina() ~= nil then lastActive = os.clock()
+			elseif (os.clock() - lastActive) > 4.5 then break end
 			if (os.clock() - t0) > 75 then break end
 			local c, m = getStamina()
 			local stamTag = (c and m) and string.format(" [%d/%d]", c, m) or ""
