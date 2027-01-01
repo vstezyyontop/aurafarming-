@@ -1,5 +1,5 @@
 -- script finale
--- Steezy Hub | Solo Gym (v6.41 + Auto I'M HERE: Stop istantaneo, cambio attrezzo, GUI mobile)
+-- Steezy Hub | Solo Gym (v6.42 + Auto I'M HERE: Stop istantaneo, cambio attrezzo, GUI mobile, Meditazione, FPS)
 print("[Steezy Hub Gym] Avvio (v6.41 + Auto I'M HERE)...")
 
 local Players = game:GetService("Players")
@@ -71,6 +71,7 @@ local State = {
 	benchOpenTimeout = 22.0,
 	benchPromptInterval = 0.45,
 	treadModeIndex = 1,
+	medLead = 0.01,
 	treadClickCooldown = 0.14,
 	treadDeadbandLeft = 14,
 	treadMarginRight = 18,
@@ -325,12 +326,30 @@ local function ensureGymSpot(role, id)
 	return false
 end
 
+-- [FPS] invece di rileggere tutto il workspace a ogni tentativo, tengo un elenco aggiornato
+local promptSet, detectorSet = {}, {}
+local function trackWorld(d)
+	if d:IsA("ProximityPrompt") then promptSet[d] = true
+	elseif d:IsA("ClickDetector") then detectorSet[d] = true end
+end
+local worldAdded = workspace.DescendantAdded:Connect(trackWorld)
+local worldRemoving = workspace.DescendantRemoving:Connect(function(d)
+	promptSet[d] = nil; detectorSet[d] = nil
+end)
+for _, d in ipairs(workspace:GetDescendants()) do trackWorld(d) end
+
+local function listOf(set)
+	local t = {}
+	for d in pairs(set) do t[#t + 1] = d end
+	return t
+end
+
 local function fireNearbyPrompts(keywords)
 	if not fireproximityprompt then return false end
 	local hrp = getHRP(); if not hrp then return false end
 	local fired = false
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
+	for _, d in ipairs(listOf(promptSet)) do
+		if d.Enabled then
 			local p = d.Parent
 			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Attachment") and p.WorldPosition) or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
 			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 5) then
@@ -357,8 +376,8 @@ local function fireNearbyClickDetectors()
 	if not fireclickdetector then return false end
 	local hrp = getHRP(); if not hrp then return false end
 	local fired = false
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ClickDetector") then
+	for _, d in ipairs(listOf(detectorSet)) do
+		if d.Parent then
 			local p = d.Parent
 			local pos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
 			if pos and (pos - hrp.Position).Magnitude <= (d.MaxActivationDistance + 5) then
@@ -506,6 +525,9 @@ local function tryDismissTrainingPause()
 	if not State.autoDismissPause or State.pauseBusy then return false end
 	local now = os.clock()
 	if (now - State.lastPauseClick) < State.pauseClickCooldown then return false end
+	-- [FPS] prima scansionava tutta la GUI a ogni frame: ora 2 volte al secondo
+	if now < (State.nextPauseScan or 0) then return false end
+	State.nextPauseScan = now + 0.5
 	local btn = findPauseConfirmButton()
 	if not btn then return false end
 
@@ -573,7 +595,7 @@ local function mountStation(keywords, stepCounter)
 	end
 end
 
-local function hasNoStaminaBanner()
+local function scanNoStaminaBanner()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return false end
 	for _, d in ipairs(pg:GetDescendants()) do
 		if d:IsA("TextLabel") and isGuiVisible(d) then
@@ -589,7 +611,27 @@ local function hasNoStaminaBanner()
 	return false
 end
 
-local function getStamina()
+-- [FPS] la scansione di tutta la GUI al massimo 5 volte al secondo, non a ogni frame
+local bannerAt, bannerValue = -1, false
+local function hasNoStaminaBanner()
+	if os.clock() - bannerAt >= 0.2 then
+		bannerAt, bannerValue = os.clock(), scanNoStaminaBanner()
+	end
+	return bannerValue
+end
+
+local staminaLbl, staminaFoundAt, staminaMissAt = nil, 0, -1
+
+local function parseStamina(lbl)
+	local cur, maxV = lbl.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
+	if cur and maxV then
+		cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
+		if cur and maxV and maxV > 0 then return cur, maxV end
+	end
+	return nil
+end
+
+local function scanStamina()
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	for _, sg in ipairs(pg:GetChildren()) do
 		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
@@ -599,7 +641,7 @@ local function getStamina()
 				local cur, maxV = lbl.Text:match("(%d[%d,%.]*)%s*/%s*(%d[%d,%.]*)")
 				if cur and maxV then
 					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
-					if cur and maxV and maxV > 0 then return cur, maxV end
+					if cur and maxV and maxV > 0 then return cur, maxV, lbl end
 				end
 			end
 		end
@@ -611,11 +653,27 @@ local function getStamina()
 				local tag = (d.Name .. " " .. tostring(d.Parent and d.Parent.Name or "")):lower()
 				if tag:find("stam") or tag:find("stm") or tag:find("energy") then
 					cur = tonumber((cur:gsub(",", ""))); maxV = tonumber((maxV:gsub(",", "")))
-					if cur and maxV and maxV > 0 then return cur, maxV end
+					if cur and maxV and maxV > 0 then return cur, maxV, d end
 				end
 			end
 		end
 	end
+	return nil
+end
+
+local function getStamina()
+	local now = os.clock()
+	if staminaLbl and now - staminaFoundAt < 1 and staminaLbl.Parent and isGuiVisible(staminaLbl) then
+		local cur, maxV = parseStamina(staminaLbl)
+		if cur then return cur, maxV end
+	end
+	if now - staminaMissAt < 0.2 then return nil end
+	local cur, maxV, lbl = scanStamina()
+	if cur then
+		staminaLbl, staminaFoundAt = lbl, now
+		return cur, maxV
+	end
+	staminaLbl, staminaMissAt = nil, now
 	return nil
 end
 
@@ -1264,8 +1322,8 @@ end
 local function getClosestBenchPrompt()
 	local hrp = getHRP(); if not hrp then return nil, -1 end
 	local best, bestDist = nil, math.huge
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and d.Enabled then
+	for _, d in ipairs(listOf(promptSet)) do
+		if d.Enabled then
 			local full = d:GetFullName():lower()
 			if full:find("bench") or d.ActionText:lower():find("bench") or d.ObjectText:lower():find("bench") then
 				local p = d.Parent
@@ -1561,6 +1619,192 @@ local function loopBench(id)
 	end
 end
 
+-- === 5) MEDITAZIONE ===
+-- Anello che si stringe sul cerchio verde: quando combaciano si preme la lettera (W A S D)
+local medRoot, medScanAt = nil, -1
+
+local function plainText(t)
+	return (t:gsub("<[^>]->", ""):gsub("^%s+", ""):gsub("%s+$", ""):upper())
+end
+
+local function findMeditationPanel()
+	if medRoot and medRoot.Parent and isGuiVisible(medRoot) then return medRoot end
+	medRoot = nil
+	if os.clock() - medScanAt < 0.3 then return nil end
+	medScanAt = os.clock()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	for _, sg in ipairs(pg:GetChildren()) do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
+			for _, d in ipairs(sg:GetDescendants()) do
+				if d:IsA("TextLabel") and isGuiVisible(d) and plainText(d.Text):find("MEDITATION TRAINING", 1, true) then
+					local cur = d.Parent
+					while cur and cur ~= sg do
+						if cur:IsA("GuiObject") and cur.AbsoluteSize.X >= 150 and cur.AbsoluteSize.Y >= 250 then
+							medRoot = cur
+							return cur
+						end
+						cur = cur.Parent
+					end
+					medRoot = sg
+					return sg
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function medKey(k)
+	local info = KeyMap[k]
+	if okVIM and pcall(function() VIM:SendKeyEvent(true, info[1], false, game) end) then
+		task.wait(0.04)
+		pcall(function() VIM:SendKeyEvent(false, info[1], false, game) end)
+	elseif keypress and keyrelease then
+		pcall(keypress, info[2])
+		task.wait(0.04)
+		pcall(keyrelease, info[2])
+	end
+end
+
+-- se l'anello non viene riconosciuto copio la struttura del pannello, per poterla correggere
+local function dumpMeditation(root)
+	local out = { "MEDITAZIONE " .. root:GetFullName() }
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("GuiObject") then
+			local s, p = d.AbsoluteSize, d.AbsolutePosition
+			out[#out + 1] = string.format("%s %s vis=%s size=%.0fx%.0f pos=%.0f,%.0f %s",
+				d.ClassName, d:GetFullName(), tostring(d.Visible), s.X, s.Y, p.X, p.Y,
+				d:IsA("TextLabel") and d.Text or "")
+		end
+	end
+	local txt = table.concat(out, "\n")
+	print(txt)
+	if setclipboard then pcall(setclipboard, txt) end
+end
+
+local function sitToMeditate(id)
+	local function waiting(limit)
+		local t0 = os.clock()
+		while State.running and State.runId == id and os.clock() - t0 < limit do
+			if findMeditationPanel() then return true end
+			task.wait(0.1)
+		end
+		return false
+	end
+	State.status = "Meditazione: tengo E..."
+	setKey("E", true)
+	local ok = waiting(5)
+	setKey("E", false)
+	if ok or not State.running or State.runId ~= id then return ok end
+	fireNearbyPrompts({ "meditat" })
+	return waiting(3)
+end
+
+local function loopMeditation(id)
+	local tracks = setmetatable({}, { __mode = "k" }) -- un record per ogni cerchio
+	local letterLbl, center = nil, nil
+	local fullSize = 0 -- diametro di partenza dell'anello
+	local hits, lastSeen, lastProgress, dumped = 0, 0, os.clock(), false
+
+	while State.running and State.runId == id do
+		local root = findMeditationPanel()
+		if not root then
+			if os.clock() - lastSeen > 1.5 then
+				tracks = setmetatable({}, { __mode = "k" })
+				letterLbl, center = nil, nil
+				if not sitToMeditate(id) then
+					State.status = "Meditazione: mettiti sul tappetino"
+					task.wait(1)
+				end
+				lastProgress = os.clock()
+			else
+				task.wait(0.1)
+			end
+			continue
+		end
+		lastSeen = os.clock()
+
+		local list = root:GetDescendants()
+		local letter = nil
+		if letterLbl and letterLbl.Parent and isGuiVisible(letterLbl) then
+			local t = plainText(letterLbl.Text)
+			if t == "W" or t == "A" or t == "S" or t == "D" then letter = t end
+		end
+		if not letter then
+			for _, d in ipairs(list) do
+				if d:IsA("TextLabel") and isGuiVisible(d) then
+					local t = plainText(d.Text)
+					if t == "W" or t == "A" or t == "S" or t == "D" then
+						letter, letterLbl = t, d
+						break
+					end
+				end
+			end
+		end
+		if letter then center = letterLbl.AbsolutePosition + (letterLbl.AbsoluteSize * 0.5) end
+
+		if center then
+			local now = os.clock()
+			local circles, moving = {}, nil
+			for _, d in ipairs(list) do
+				if d:IsA("GuiObject") and isGuiVisible(d) then
+					local s = d.AbsoluteSize
+					local c = d.AbsolutePosition + (s * 0.5)
+					if s.X >= 40 and math.abs(s.X - s.Y) <= 2 and math.abs(c.X - center.X) <= 5 and math.abs(c.Y - center.Y) <= 5 then
+						local tr = tracks[d]
+						if not tr or s.X > tr.size + 2 then -- cerchio nuovo o anello ripartito
+							tr = { size = s.X, start = s.X, startAt = now, changedAt = -1, pressed = false }
+							tracks[d] = tr
+						elseif s.X < tr.size - 0.2 then
+							tr.size, tr.changedAt = s.X, now
+						elseif s.X >= tr.start - 0.2 then
+							tr.startAt = now -- non ha ancora iniziato a stringersi
+						end
+						circles[#circles + 1] = tr
+						if now - tr.changedAt < 0.1 and (not moving or tr.start > moving.start) then
+							moving = tr
+						end
+					end
+				end
+			end
+
+			if moving then
+				fullSize = math.max(fullSize, moving.start)
+				-- cerchio verde: quello fermo grande circa il 61% della partenza dell'anello
+				local target, bestDiff = fullSize * 0.61, 0.12
+				for _, tr in ipairs(circles) do
+					local diff = math.abs(tr.size / fullSize - 0.61)
+					if tr ~= moving and now - tr.changedAt > 0.15 and diff < bestDiff then
+						target, bestDiff = tr.size, diff
+					end
+				end
+				local elapsed = now - moving.startAt
+				if not moving.pressed and moving.start >= fullSize * 0.85 and elapsed > 0.08 then
+					local speed = (moving.start - moving.size) / elapsed
+					local left = speed > 1 and (moving.size - target) / speed or 1
+					if left <= State.medLead + 0.012 and letter then
+						moving.pressed = true
+						if left > State.medLead then task.wait(left - State.medLead) end
+						if not State.running or State.runId ~= id then break end
+						medKey(letter)
+						hits += 1
+						lastProgress = os.clock()
+						State.status = string.format("Meditazione: %s (#%d)", letter, hits)
+					end
+				end
+			end
+		end
+
+		if not letter then lastProgress = math.max(lastProgress, os.clock() - 5) end
+		if not dumped and letter and os.clock() - lastProgress > 8 then
+			dumped = true
+			dumpMeditation(root)
+			State.status = "Anello non trovato: testo copiato, mandalo"
+		end
+		task.wait()
+	end
+end
+
 local function stopAll(clearMode)
 	State.running = false
 	State.runId += 1
@@ -1588,7 +1832,8 @@ local function startMode(modeName)
 			if modeName == "Treadmill" then loopTreadmill(id)
 			elseif modeName == "Dumbbell" then loopDumbbell(id)
 			elseif modeName == "PullUps" then loopPullUps(id)
-			elseif modeName == "Bench" then loopBench(id) end
+			elseif modeName == "Bench" then loopBench(id)
+			elseif modeName == "Meditation" then loopMeditation(id) end
 		end)
 		if not ok and State.runId == id then
 			State.running = false
@@ -1620,7 +1865,7 @@ local function button(parent, text, color, x, y, w, h)
 	return b
 end
 
-local W, H = 280, 326
+local W, H = 280, 364
 local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
 local scale = math.clamp(math.min((vp.Y - 70) / H, (vp.X * 0.45) / W), 0.65, 1)
 
@@ -1723,7 +1968,12 @@ refillBtn.Activated:Connect(function()
 	refillBtn.BackgroundColor3 = State.autoRefill and Color3.fromRGB(46, 112, 168) or Color3.fromRGB(58, 62, 72)
 end)
 
-local stopBtn = button(main, "STOP", Color3.fromRGB(155, 46, 54), 10, 268, W - 20, 48)
+local medBtn = button(main, "Avvia Meditazione", Color3.fromRGB(45, 128, 78), 10, 268, W - 20, 34)
+medBtn.Activated:Connect(function()
+	if State.running and State.mode == "Meditation" then stopAll(true) else startMode("Meditation") end
+end)
+
+local stopBtn = button(main, "STOP", Color3.fromRGB(155, 46, 54), 10, 306, W - 20, 48)
 stopBtn.TextSize = 18
 stopBtn.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -1732,11 +1982,21 @@ stopBtn.InputBegan:Connect(function(input)
 	end
 end)
 
+local phonePrefix, phoneAt, lastStatus = "Stato: ", -10, nil
 local hb = RunService.Heartbeat:Connect(function()
-	statusLbl.Text = (isPhone() and "TEL Stato: " or "Stato: ") .. State.status
+	-- [FPS] riscrivo l'etichetta solo quando cambia
+	if os.clock() - phoneAt > 2 then
+		phoneAt = os.clock()
+		phonePrefix = isPhone() and "TEL Stato: " or "Stato: "
+	end
+	local text = phonePrefix .. State.status
+	if text ~= lastStatus then
+		lastStatus = text
+		statusLbl.Text = text
+	end
 	tryDismissTrainingPause()
 end)
 
 env.SteezyHubStop = function()
-	stopAll(true); hb:Disconnect(); gui:Destroy(); env.SteezyHubStop = nil
+	stopAll(true); hb:Disconnect(); worldAdded:Disconnect(); worldRemoving:Disconnect(); gui:Destroy(); env.SteezyHubStop = nil
 end
