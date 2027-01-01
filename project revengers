@@ -1,6 +1,6 @@
 -- script finale
--- Steezy Hub | Solo Gym (v6.41: Stop istantaneo, cambio attrezzo, GUI mobile)
-print("[Steezy Hub Gym] Avvio (v6.41)...")
+-- Steezy Hub | Solo Gym (v6.41 + Auto I'M HERE: Stop istantaneo, cambio attrezzo, GUI mobile)
+print("[Steezy Hub Gym] Avvio (v6.41 + Auto I'M HERE)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -89,6 +89,10 @@ local State = {
 	busySkipSec = 30,
 	badSpots = {},
 	thread = nil,
+	autoDismissPause = true,
+	pauseClickCooldown = 0.45,
+	lastPauseClick = 0,
+	pauseBusy = false,
 }
 
 local KeyMap = {
@@ -444,6 +448,84 @@ local function triggerActivatedOnly(btn, uiCheckFn)
 	return forceClickGui(btn, true)
 end
 
+-- === AUTO-CLICK POPUP "TRAINING XP PAUSED" -> "I'M HERE" ===
+local function findPauseConfirmButton()
+	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
+	local popupRoot = nil
+	for _, sg in ipairs(pg:GetChildren()) do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= "SteezyHub" then
+			for _, d in ipairs(sg:GetDescendants()) do
+				if d:IsA("TextLabel") and isGuiVisible(d) then
+					local up = d.Text:gsub("<[^>]->", ""):upper()
+					if up:find("TRAINING XP PAUSED", 1, true) or up:find("GET XP FROM TRAINING AGAIN", 1, true) then
+						local cur = d.Parent
+						while cur and cur ~= sg do
+							if cur:IsA("GuiObject") then popupRoot = cur end
+							if cur:IsA("Frame") and cur.AbsoluteSize.X >= 140 and cur.AbsoluteSize.Y >= 80 then
+								popupRoot = cur
+								break
+							end
+							cur = cur.Parent
+						end
+						break
+					end
+				end
+			end
+		end
+		if popupRoot then break end
+	end
+	if not popupRoot then return nil end
+
+	for _, d in ipairs(popupRoot:GetDescendants()) do
+		if d:IsA("GuiButton") and isGuiVisible(d) then
+			local txt = (d:IsA("TextButton") and d.Text or ""):upper()
+			for _, sub in ipairs(d:GetDescendants()) do
+				if sub:IsA("TextLabel") and isGuiVisible(sub) then
+					txt = txt .. " " .. sub.Text:gsub("<[^>]->", ""):upper()
+				end
+			end
+			if txt:find("I'M HERE", 1, true) or txt:find("IM HERE", 1, true) then
+				return d
+			end
+		end
+	end
+
+	for _, d in ipairs(popupRoot:GetDescendants()) do
+		if d:IsA("TextLabel") and isGuiVisible(d) then
+			local up = d.Text:gsub("<[^>]->", ""):upper()
+			if up:find("I'M HERE", 1, true) or up:find("IM HERE", 1, true) then
+				local btn = getClickableAncestor(d)
+				if btn and isGuiVisible(btn) then return btn end
+			end
+		end
+	end
+	return nil
+end
+
+local function tryDismissTrainingPause()
+	if not State.autoDismissPause or State.pauseBusy then return false end
+	local now = os.clock()
+	if (now - State.lastPauseClick) < State.pauseClickCooldown then return false end
+	local btn = findPauseConfirmButton()
+	if not btn then return false end
+
+	State.pauseBusy = true
+	State.lastPauseClick = now
+	local prevStatus = State.status
+	State.status = "Anti-Pause: click I'M HERE"
+	local ok = triggerActivatedOnly(btn, function() return findPauseConfirmButton() == nil end)
+	if not ok then
+		forceClickGui(btn, true)
+	end
+	task.delay(0.35, function()
+		if State.status == "Anti-Pause: click I'M HERE" then
+			State.status = prevStatus
+		end
+		State.pauseBusy = false
+	end)
+	return true
+end
+
 local function findPopupButtonByText(keywords)
 	local pg = lp:FindFirstChildOfClass("PlayerGui"); if not pg then return nil end
 	for _, d in ipairs(pg:GetDescendants()) do
@@ -592,7 +674,6 @@ local function getTreadmillNodes()
 	return ui, nil, nil
 end
 
--- Salito solo se la barra (o la card) e' davvero visibile
 local function isTreadmillMounted()
 	local ui, z2, ind = getTreadmillNodes()
 	if not ui then return false end
@@ -601,7 +682,6 @@ local function isTreadmillMounted()
 	return card ~= nil and isGuiVisible(card)
 end
 
--- Funziona davvero = barra visibile e indicatore che si muove
 local function isTreadmillAlive(id)
 	local _, z2, ind = getTreadmillNodes()
 	if not (z2 and ind and isGuiVisible(z2) and isGuiVisible(ind)) then return false end
@@ -631,7 +711,6 @@ local function spamTreadmillE(id, maxDuration)
 			fireNearbyClickDetectors()
 			task.wait(0.2)
 		end
-		-- ancora bloccato: salta per staccarti e torna sul posto
 		if count % 10 == 0 and not isTreadmillAlive(id) then
 			tapKey("SPACE", 0.08)
 			task.wait(0.6)
@@ -712,7 +791,6 @@ local function loopTreadmill(id)
 				mountedAt = 0
 			end
 
-			-- watchdog: indicatore fermo o barra assente = bloccato
 			if z2 and ind and isGuiVisible(ind) then
 				local x = ind.AbsolutePosition.X
 				if not aliveX or math.abs(x - aliveX) > 1.5 then
@@ -852,8 +930,6 @@ local function getSelectedWeightText(picker)
 	return ""
 end
 
--- === SOLO TELEFONO: scelta peso e START ===
--- legge la riga "SELECTED x KG | y Stamina / Rep" senza guardare dove sta sullo schermo
 local function phoneSelectedKg(picker)
 	local panel = picker and picker:FindFirstChild("Panel")
 	if not panel then return nil end
@@ -869,7 +945,6 @@ local function phoneSelectedKg(picker)
 	return nil
 end
 
--- tocco vero: nasconde un attimo l'hub per non toccarlo per sbaglio
 local function phoneTap(btn, offsetY, useTouch)
 	local hidden = {}
 	for _, g in ipairs(hubRects) do
@@ -891,7 +966,6 @@ local function phoneTap(btn, offsetY, useTouch)
 	State.hubHidden = nil
 end
 
--- prova un metodo alla volta e si ferma appena funziona
 local function phonePress(btn, done, id)
 	local top = insetY()
 	local methods = {
@@ -906,7 +980,7 @@ local function phonePress(btn, done, id)
 		function() phoneTap(btn, 0, false) end,
 		function() phoneTap(btn, top, true) end,
 		function() phoneTap(btn, 0, true) end,
-		function() -- quadrato blu + Invio
+		function()
 			pcall(function() GuiService.SelectedObject = btn end)
 			pcall(function() VIM:SendKeyEvent(true, Enum.KeyCode.Return, false, game) end)
 			task.wait(0.06)
@@ -1186,7 +1260,7 @@ local function loopPullUps(id)
 	end
 end
 
--- === 4) BENCH PRESS (LOGICA TESTER INTEGRATA) ===
+-- === 4) BENCH PRESS (INTATTO) ===
 local function getClosestBenchPrompt()
 	local hrp = getHRP(); if not hrp then return nil, -1 end
 	local best, bestDist = nil, math.huge
@@ -1557,7 +1631,6 @@ main.BackgroundColor3 = Color3.fromRGB(13, 14, 19); main.Active = true
 corner(main, 10)
 Instance.new("UIScale", main).Scale = scale
 
--- trascinamento con dito o mouse
 local function makeDraggable(obj, handle)
 	local dragInput, startInput, startPos
 	handle.InputBegan:Connect(function(input)
@@ -1600,7 +1673,6 @@ for i, m in ipairs({ { "Treadmill", "Treadmill" }, { "Dumbbell", "Dumbbell" }, {
 	end)
 end
 
--- menu a griglia: un tocco per scegliere
 local openPicker
 local function makeSelector(y, color, title, labels, getIndex, setIndex)
 	local b = button(main, "", color, 10, y, W - 20, 32)
@@ -1653,7 +1725,6 @@ end)
 
 local stopBtn = button(main, "STOP", Color3.fromRGB(155, 46, 54), 10, 268, W - 20, 48)
 stopBtn.TextSize = 18
--- scatta appena tocchi, senza aspettare il rilascio
 stopBtn.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		if openPicker then openPicker:Destroy(); openPicker = nil end
@@ -1663,6 +1734,7 @@ end)
 
 local hb = RunService.Heartbeat:Connect(function()
 	statusLbl.Text = (isPhone() and "TEL Stato: " or "Stato: ") .. State.status
+	tryDismissTrainingPause()
 end)
 
 env.SteezyHubStop = function()
