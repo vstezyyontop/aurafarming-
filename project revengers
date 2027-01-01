@@ -1,6 +1,6 @@
 -- script finale
--- Steezy Hub | Solo Gym (v6.39: Stop istantaneo, cambio attrezzo, GUI mobile)
-print("[Steezy Hub Gym] Avvio (v6.39)...")
+-- Steezy Hub | Solo Gym (v6.41: Stop istantaneo, cambio attrezzo, GUI mobile)
+print("[Steezy Hub Gym] Avvio (v6.41)...")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -384,6 +384,17 @@ local function getClickableAncestor(obj)
 	return nil
 end
 
+local function isPhone()
+	local ok, res = pcall(function()
+		local u = game:GetService("UserInputService")
+		if not u.TouchEnabled then return false end
+		local cam = workspace.CurrentCamera
+		local small = cam ~= nil and cam.ViewportSize.Y < 600
+		return small or not u.KeyboardEnabled or not u.MouseEnabled
+	end)
+	return ok and res == true
+end
+
 local lastGuiClick = 0
 local function forceClickGui(obj, bypassCd, offsetY)
 	if not obj or not isGuiVisible(obj) then return false end
@@ -391,6 +402,11 @@ local function forceClickGui(obj, bypassCd, offsetY)
 	local btn = getClickableAncestor(obj) or obj
 	if not btn:IsA("GuiObject") or btn.AbsoluteSize.X <= 2 or btn.AbsoluteSize.Y <= 2 then return false end
 	lastGuiClick = os.clock()
+	if isPhone() and btn:FindFirstAncestorOfClass("BillboardGui") then
+		local fired = fireSignalList(btn.Activated) or fireSignalList(btn.MouseButton1Click)
+		if not fired and firesignal then pcall(firesignal, btn.Activated) end
+		return true
+	end
 	local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5)
 	clickAt(pos.X, pos.Y + (offsetY or 0))
 	return true
@@ -836,6 +852,77 @@ local function getSelectedWeightText(picker)
 	return ""
 end
 
+-- === SOLO TELEFONO: scelta peso e START ===
+-- legge la riga "SELECTED x KG | y Stamina / Rep" senza guardare dove sta sullo schermo
+local function phoneSelectedKg(picker)
+	local panel = picker and picker:FindFirstChild("Panel")
+	if not panel then return nil end
+	for _, d in ipairs(panel:GetDescendants()) do
+		if d:IsA("TextLabel") and isGuiVisible(d) then
+			local plain = d.Text:gsub("<[^>]->", ""):upper()
+			if plain:find("STAMINA") then
+				local kg = plain:match("([%d%.]+)%s*KG")
+				if kg then return tonumber(kg) end
+			end
+		end
+	end
+	return nil
+end
+
+-- tocco vero: nasconde un attimo l'hub per non toccarlo per sbaglio
+local function phoneTap(btn, offsetY, useTouch)
+	local hidden = {}
+	for _, g in ipairs(hubRects) do
+		if g.Visible then g.Visible = false; table.insert(hidden, g) end
+	end
+	State.hubHidden = hidden
+	task.wait(0.05)
+	local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5)
+	local x, y = pos.X, pos.Y + offsetY
+	if useTouch then
+		pcall(function() VIM:SendTouchEvent(7, 0, x, y) end)
+		task.wait(0.06)
+		pcall(function() VIM:SendTouchEvent(7, 2, x, y) end)
+	else
+		clickAt(x, y)
+	end
+	task.wait(0.05)
+	for _, g in ipairs(hidden) do g.Visible = true end
+	State.hubHidden = nil
+end
+
+-- prova un metodo alla volta e si ferma appena funziona
+local function phonePress(btn, done, id)
+	local top = insetY()
+	local methods = {
+		function() triggerActivatedOnly(btn, done) end,
+		function()
+			if not firesignal then return end
+			for _, name in ipairs({ "MouseButton1Down", "MouseButton1Up", "TouchTap" }) do
+				pcall(function() firesignal(btn[name]) end)
+			end
+		end,
+		function() phoneTap(btn, top, false) end,
+		function() phoneTap(btn, 0, false) end,
+		function() phoneTap(btn, top, true) end,
+		function() phoneTap(btn, 0, true) end,
+		function() -- quadrato blu + Invio
+			pcall(function() GuiService.SelectedObject = btn end)
+			pcall(function() VIM:SendKeyEvent(true, Enum.KeyCode.Return, false, game) end)
+			task.wait(0.06)
+			pcall(function() VIM:SendKeyEvent(false, Enum.KeyCode.Return, false, game) end)
+		end,
+	}
+	for _, try in ipairs(methods) do
+		if not State.running or State.runId ~= id then return false end
+		if done() then break end
+		try()
+		task.wait(0.2)
+	end
+	pcall(function() GuiService.SelectedObject = nil end)
+	return done()
+end
+
 local function selectDumbbellWeight(picker)
 	local panel = picker and picker:FindFirstChild("Panel")
 	local weightsFolder = panel and panel:FindFirstChild("Weights")
@@ -860,6 +947,11 @@ local function selectDumbbellWeight(picker)
 	end
 	if not slotBtn then return false end
 
+	if isPhone() then
+		local kg = tonumber(wInfo.label:match("[%d%.]+"))
+		return phonePress(slotBtn, function() return phoneSelectedKg(picker) == kg end, State.runId)
+	end
+
 	for attempt = 1, 3 do
 		triggerActivatedOnly(slotBtn, function() return isDumbbellTrainingActive() end)
 		task.wait(0.14)
@@ -882,6 +974,13 @@ local function startDumbbellFromPicker(picker, id)
 		startBtn = findPopupButtonByText({ "start", "begin", "lift", "curl" })
 	end
 	if not startBtn then return false end
+
+	if isPhone() then
+		State.status = "Dumbbell: START..."
+		local started = phonePress(startBtn, function() return isDumbbellTrainingActive() == true end, id)
+		if not started then State.status = "Dumbbell: START non risponde"; task.wait(1) end
+		return started
+	end
 
 	for step = 1, 4 do
 		if not State.running or State.runId ~= id then return false end
@@ -1395,6 +1494,8 @@ local function stopAll(clearMode)
 	State.thread = nil
 	if th and th ~= coroutine.running() then pcall(task.cancel, th) end
 	releaseAll()
+	for _, g in ipairs(State.hubHidden or {}) do g.Visible = true end
+	State.hubHidden = nil
 	local hrp, hum = getHRP()
 	if hrp and hum then pcall(function() hum:MoveTo(hrp.Position) end) end
 	pcall(function() GuiService.SelectedObject = nil end)
@@ -1561,7 +1662,7 @@ stopBtn.InputBegan:Connect(function(input)
 end)
 
 local hb = RunService.Heartbeat:Connect(function()
-	statusLbl.Text = "Stato: " .. State.status
+	statusLbl.Text = (isPhone() and "TEL Stato: " or "Stato: ") .. State.status
 end)
 
 env.SteezyHubStop = function()
